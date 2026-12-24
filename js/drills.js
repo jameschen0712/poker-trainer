@@ -33,8 +33,11 @@ const table = (s, extra) => ({ hero: s.holes[0].slice(), board: boardOf(s).slice
 function solve(s, opts, iters) {
   const J = opts.map(o => ({ o, ...judge(s, o.a, i => i ? villainOf(s, i) : villain, iters) })), ok = J.filter(j => OK(j.g)); if (!ok.length || ok.length === J.length) return null;
   const rank = j => (j.g === 'good' ? 0 : 1) * 1e6 + (j.best.t === j.o.a.t ? 0 : 5e5) + (j.loss || 0), best = ok.reduce((a, b) => rank(b) < rank(a) ? b : a), wrong = J.filter(j => !OK(j.g));
-  return { options: opts.map(({ id, label }) => ({ id, label })), answer: ok.map(j => j.o.id), best: best.o.id, bestT: best.o.a.t, J, why: best.why, hard: wrong.some(j => j.g === 'bad') ? 0 : 1 };
+  return { options: opts.map(({ id, label }) => ({ id, label })), answer: ok.map(j => j.o.id), best: best.o.id, bestT: best.o.a.t, J, why: plain(best.why), hard: wrong.some(j => j.g === 'bad') ? 0 : 1 };
 }
+// 解說答對答錯都會看到，所以把檢討裡的稱讚換成中性說法
+const PLAIN = [['丟掉沒錯', '這手該棄牌'], ['全下很好', '這手可以全下'], ['加注很好', '這手可以加注'], ['跟注剛好', '這手適合跟注'], ['棄得漂亮', '不夠，該棄牌'], ['棄得對', '不夠，該棄牌'], ['跟得划算', '夠了，可以跟注'], ['跟得好', '夠了，可以跟注'], ['領先就加注收錢，打得好', '領先就加注收錢'], ['領先就下注收錢，很好', '領先就下注收錢'], ['過牌很好', '過牌就好'], ['控制底池也很好', '控制底池就好'], ['跟注也很好', '跟注也行'], ['免費看翻牌，很好', '可以免費看翻牌']];
+const plain = t => PLAIN.reduce((x, [a, b]) => x.replaceAll(a, b), t);
 const who = new WeakMap(), villainOf = (s, i) => who.get(s)?.[i] || villain;
 
 /* ---------- 起手牌 ---------- */

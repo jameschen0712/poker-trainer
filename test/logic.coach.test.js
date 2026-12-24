@@ -29,6 +29,7 @@ const base = q => {
   const cs = [...q.hero, ...q.board, ...(q.villain || [])]; assert.ok(cs.every(c => Number.isInteger(c) && c >= 0 && c < 52)); assert.equal(new Set(cs).size, cs.length);
   const ids = q.options.map(o => o.id); assert.ok(ids.length >= 2 && ids.length <= 4); assert.equal(new Set(ids).size, ids.length); assert.equal(new Set(q.options.map(o => o.label)).size, ids.length);
   assert.ok(q.answer.length && q.answer.every(a => ids.includes(a))); assert.ok(q.answer.length < ids.length); assert.ok(q.answer.includes(q.best)); assert.ok(q.pot >= 0 && q.toCall >= 0); assert.ok(q.seconds >= 5 && q.seconds <= 60);
+  assert.ok(!/很好|漂亮|沒錯|打得好|跟得|棄得|剛好。/.test(q.explain), q.explain);
   assert.ok(!/NaN|undefined|Infinity|null/.test(q.prompt + q.explain + q.options.map(o => o.label))); assert.ok(q.explain.length <= 140, q.explain.length + q.explain); assert.deepEqual(JSON.parse(JSON.stringify(q)), Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)));
 };
 const N = 2000;
