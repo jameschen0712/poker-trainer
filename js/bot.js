@@ -25,6 +25,7 @@ export function entered(s, rg) {
 }
 // 面對全下：之後不會再有下注，直接用勝率比賠率
 export const facingAllin = (s, L) => L.toCall > 0 && (L.toCall >= s.P[s.toAct].stack || !s.P.some((p, j) => j !== s.toAct && !p.folded && !p.allin));
+const WARY = {}; const wary = k => WARY[k] ||= { ...profile({ style: k, level: 'hard' }), adj: profile({ style: k, level: 'hard' }).adj - .10 };
 const inPos = (s, i) => !s.P.some((p, j) => j !== i && !p.folded && !p.allin && (j - s.button - 1 + 2 * s.n) % s.n > (i - s.button - 1 + 2 * s.n) % s.n);
 export { inPos };
 
@@ -34,7 +35,8 @@ export function decide(s, who, iters = 260, model = null) {
   if (me.level !== 'hard' || seat === i) model = null;
   const hs = model && heroStyle(model);
   // 新手與中階把每個人都當成普通玩家；高手會看風格與等級
-  const read = j => hs && j === seat ? hs : me.level === 'hard' ? who(j) : 'tag';
+  // 面對高手或還不熟的玩家，不假設他會乖乖棄牌，免得變成無腦狂下注
+  const read = j => hs && j === seat ? hs : me.level === 'hard' ? who(j).level === 'hard' ? wary(who(j).style) : who(j) : 'tag';
   const x = { s, i, L, me, st: profile(me.style), lv, read, model, seat, iters, pot: effPot(s, i) };
   return s.street ? me.level === 'hard' ? postHard(x) : me.level === 'mid' ? postMid(x) : postEasy(x) : preflop(x);
 }
@@ -52,6 +54,10 @@ function preflop({ s, i, L, me, st, lv, read, model, seat, iters, pot }) {
     if (sp.kind === 'open' && !sp.hu) { const flat = .27 * st.lo; sp.r = (sp.r + flat) / 2 * .8; sp.c = Math.max(sp.c, sp.r * 1.7); } else if (sp.kind === 'open') sp.c = Math.min(.95, sp.r * 1.1);
     sp.c = Math.min(1, sp.c * 1.3); if (base < sp.r && base > .05 && !sp.shove && rnd() < .25) return go;
   } else if (hard && !sp.shove) {
+    if (sp.kind === 'open') { // 後面的人越怕事，偷盲的範圍越寬
+      let c = 0, n = 0; s.P.forEach((q, j) => { if (j !== i && !q.folded && !q.acted) { c += Math.log(profile(read(j)).call); n++; } });
+      const k = lim(Math.exp(-.8 * c / Math.max(1, n)), .8, 1.6); sp.r = Math.min(.95, sp.r * k); sp.c = Math.max(sp.c, sp.r);
+    }
     if (sp.raises === 1) { // 對手開池越緊我越收，越鬆我越放
       const f = lim(Math.pow(profile(read(sp.opener)).lo / .95, .5), .7, 1.3); sp.c *= f; sp.r *= f;
     }
@@ -59,9 +65,9 @@ function preflop({ s, i, L, me, st, lv, read, model, seat, iters, pot }) {
       const m = { ...MODEL0, ...model }, live = s.P.filter((q, j) => j !== i && !q.folded).length;
       if (sp.kind === 'open' && live <= 2) { sp.r = Math.min(.97, sp.r * lim(1 + (m.foldToOpen - 1) * .9, .8, 1.6)); sp.c = Math.max(sp.r, sp.c); }
       if (sp.kind === 'vsopen' && sp.opener === seat) {
-        const k = lim((m.foldTo3bet - MODEL0.foldTo3bet) * 2, -.6, 1); sp.r *= 1 + k;
+        const k = lim((m.foldTo3bet - MODEL0.foldTo3bet) * 2, -.6, 1); sp.r *= 1 + k * (k > 0 ? 1.5 : 1);
         // 多出來的再加注用邊緣牌：跟注嫌弱、但他棄牌就賺
-        if (k > .1 && base > sp.c * .85 && base < sp.c * 1.25 && rnd() < k * .5) return preflopRaise(s, L, sp);
+        if (k > .1 && base > sp.c * .85 && base < sp.c * 1.25 && rnd() < k * 1.2) return preflopRaise(s, L, sp);
         sp.c = Math.max(sp.c, sp.r);
       }
     }
@@ -114,7 +120,7 @@ function postMid({ s, i, L, st, lv, read, iters, pot }) {
 const BIAS = { tag: [0, 0], lag: [.045, .02], station: [-.05, .08], nit: [-.03, -.04] }; // [主動下注, 跟注]
 export function options(s, i, L, read, iters, sizesTo = null) {
   const board = boardOf(s), pot = effPot(s, i), P = s.P[i], h = s.holes[i], rg = rangesFor(s, i, read), ip = inPos(s, i), last = s.street === 3, { draw } = strengthOf(h, board);
-  const tos = sizesTo || (!L.canRaise ? [] : L.toCall ? [s.curBet * 2.8 + (pot - s.curBet) * .12, L.maxTo] : (last ? [.33, .66, 1, 1.4] : [.33, .66, 1]).map(f => P.bet + pot * f).concat(L.maxTo - P.bet < pot * 1.6 ? L.maxTo : []));
+  const tos = sizesTo || (!L.canRaise ? [] : L.toCall ? [s.curBet * 2.8 + (pot - s.curBet) * .12, L.maxTo] : (iters < 100 ? [.4, 1] : last ? [.33, .66, 1, 1.4] : [.33, .66, 1]).map(f => P.bet + pot * f).concat(L.maxTo - P.bet < pot * 1.6 ? L.maxTo : []));
   const seen = new Set(), sizes = [];
   for (const t of tos) {
     const to = sizesTo ? t : raiseTo(L, t).to; if (seen.has(to)) continue; seen.add(to);
@@ -126,7 +132,8 @@ export function options(s, i, L, read, iters, sizesTo = null) {
   const allin = L.toCall >= P.stack || (L.toCall > 0 && !s.P.some((p, j) => j !== i && !p.folded && !p.allin));
   // 還有後續街時，沒位置比較難把勝率兌現；聽牌中了還能再收一點
   const real = last || allin ? T.eq : L.toCall ? T.eq * (ip ? .97 : .92) + draw * .10 : T.eq * (ip ? .97 : .93) + draw * .04;
-  const pass = L.toCall ? real * (pot + L.toCall) - L.toCall : real * pot;
+  // 過牌不是放棄：後面還有機會再下注，所以有一點保留價值
+  const pass = L.toCall ? real * (pot + L.toCall) - L.toCall : (real + (last ? 0 : .08)) * pot;
   if (!last) for (const b of T.bets) if (b.add < P.stack) b.ev += (1 - b.fold) * (draw * .12 + (b.eqc - .5) * (ip ? .22 : .12)) * pot;
   return { eq: T.eq, draw, opp, ip, last, pot, pass, bets: T.bets, fair: 1 / (opp + 1), rg };
 }

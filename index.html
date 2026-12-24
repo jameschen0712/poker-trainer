@@ -1,11 +1,21 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>撲克練習室</title><meta name="claude:search" content="德州撲克單人練習遊戲 Texas Holdem poker trainer。在綠色六人牌桌上跟不同風格的電腦對手打無限注德州撲克，每手結束後自動檢討失誤，並可從失誤點重打、比較不同打法。手牌紀錄存在瀏覽器裡。"><meta name="description" content="德州撲克單人練習：快速連打、自動檢討失誤、從失誤點重打">
-<meta name="theme-color" content="#f3f1ea"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="撲克練習室">
-<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
-<body><header><h1>撲克練習室</h1><nav><button data-view="play" aria-current="page">牌桌</button><button data-view="log">紀錄</button><button data-view="set">設定</button></nav></header>
-<main>
-<section id="play"><div class="left"><div id="banner" hidden></div><div id="table"></div><div id="panel"></div></div><div id="review" aria-live="polite"></div></section>
-<section id="log" hidden></section><section id="set" hidden></section></main>
-<div id="toast" role="status"></div><noscript>這個遊戲需要開啟 JavaScript。</noscript><script type="module" src="js/ui.js"></script></body></html>
+<title>河牌夜</title>
+<meta name="claude:search" content="河牌夜 德州撲克單人遊戲 Texas Holdem poker trainer。五個台灣夜晚場景的生涯模式、魔王單挑、自由桌、特訓場，每手自動檢討失誤、可重打與比較打法。原名撲克練習室。紀錄存在瀏覽器裡，純虛擬籌碼。">
+<meta name="description" content="《河牌夜》德州撲克單人遊戲：從巷口快炒店一路打到雲頂廳，每一手都告訴你哪裡可以打得更好。純虛擬籌碼。">
+<meta name="theme-color" content="#12141f"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="河牌夜">
+<!--version:start--><!--version:end-->
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="fx.css"><link rel="stylesheet" href="table.css"><link rel="stylesheet" href="learn.css">
+</head>
+<body>
+<div id="app"></div><div id="layers"></div><div id="toast" role="status" aria-live="polite"></div>
+<div id="busy" hidden><i></i><span>載入中</span></div>
+<div id="boot"><b>河牌夜</b><span id="bootmsg">點燈中…</span></div>
+<noscript>這個遊戲需要開啟 JavaScript。</noscript>
+<script>
+window.bootFail=function(){var b=document.getElementById('bootmsg');if(b)b.innerHTML='載入沒有完成，請檢查網路。<br><button class="btn primary" onclick="location.reload()">重新整理</button>'};setTimeout(bootFail,15000)
+</script>
+<script type="module" src="js/ui/app.js" onerror="bootFail()"></script>
+</body></html>

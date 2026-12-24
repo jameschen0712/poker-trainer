@@ -93,8 +93,8 @@ const RAW = {
   knock: (r) => { const x = modal(SR, .22, [[128, 1, .035], [236, .7, .024], [415, .35, .013], [980, .12, .005]], .0012); return noise(SR, .02, 400, 2600, ad(.0006, .004), r, x, 0); },
   tick: () => modal(SR, .06, [[1480, 1, .007], [2950, .35, .004], [740, .3, .006]], .0008),
   wood: () => modal(SR, .1, [[620, 1, .014], [1310, .45, .008], [2350, .15, .004]], .0012),
-  boom: () => { const x = new Float32Array(SR * 1.3); let p = 0; for (let i = 0; i < x.length; i++) { const t = i / SR; p += TAU * (42 + 75 * Math.exp(-t / .07)) / SR; x[i] = (Math.sin(p) + .3 * Math.sin(2 * p) + .14 * Math.sin(3 * p)) * Math.exp(-t / .3) * Math.min(1, t / .004); } return x; },
-  heart: () => { const x = new Float32Array(SR * .5); [[0.005, 1], [.19, .7]].forEach(([at, a]) => { let p = 0; for (let i = 0; i < SR * .28; i++) { const t = i / SR; p += TAU * (52 + 40 * Math.exp(-t / .03)) / SR; const j = i + Math.floor(at * SR); if (j < x.length) x[j] += a * (Math.sin(p) + .5 * Math.sin(2 * p) + .25 * Math.sin(3 * p)) * Math.exp(-t / .055) * Math.min(1, t / .006); } }); return x; },
+  boom: () => { const x = new Float32Array(SR * 1.3); let p = 0; for (let i = 0; i < x.length; i++) { const t = i / SR; p += TAU * (42 + 75 * Math.exp(-t / .07)) / SR; x[i] = (Math.sin(p) + .45 * Math.sin(2 * p) + .3 * Math.sin(3 * p) + .18 * Math.sin(5 * p) * Math.exp(-t / .12)) * Math.exp(-t / .3) * Math.min(1, t / .004); } return x; },
+  heart: () => { const x = new Float32Array(SR * .5); [[0.005, 1], [.19, .7]].forEach(([at, a]) => { let p = 0; for (let i = 0; i < SR * .28; i++) { const t = i / SR; p += TAU * (52 + 40 * Math.exp(-t / .03)) / SR; const j = i + Math.floor(at * SR); if (j < x.length) x[j] += a * (Math.sin(p) + .6 * Math.sin(2 * p) + .45 * Math.sin(3 * p) + .3 * Math.sin(5 * p)) * Math.exp(-t / .055) * Math.min(1, t / .006); } }); return x; },
   whoosh: (r) => noise(SR, .34, (t) => 250 + 1500 * t, (t) => 900 + 7000 * t, (t) => Math.sin(Math.PI * Math.min(1, t / .34)) ** 2, r),
   shimmer: (r) => modal(SR, 1.4, seq(1, () => [1, 0, .1]), .01, seq(16, (i) => i).reduce((x, i) => modal(SR, 0, [[2093 * [1, 1.122, 1.26, 1.498, 1.682][i % 5] * (i % 3 ? 1 : 2), .5 + r() * .5, .16]], .002, x, i * .05 + r() * .03), new Float32Array(SR * 1.4))),
   // 環境底噪（首尾交疊成無縫循環）
@@ -269,6 +269,7 @@ export function createEngine(ctx, { rnd = Math.random, offline = false } = {}) {
     reveal: (s) => { s.buf('whoosh', 0, .28, .75); s.buf('snap', .33, .5); s.buf('boom', .36, .45, 1.3); s.tone('vib', 0, .38, .2); s.tone('vib', 3, .38, .18); },
   };
   const DUCK = { allin: [.45, .9], bigwin: [.45, 1.3], boss: [.35, 1.3], reveal: [.6, .6], level: [.55, .9], win: [.75, .5] };
+  const TRIM = { deal: -1, flip: 2, chip: 1, check: 2, raise: -1.5, allin: -1, turn: -3, win: -3, bigwin: -2, lose: -4, good: -4, combo: -4.5, bad: -5, star: -3.5, level: -2.5, unlock: -4, timeup: -3, tap: 7, open: 4, close: 4, tick: 5, boss: -1, reveal: -1.5 }; // dB，量測後校準
   const last = {};
 
   function sfx(name, o = {}, t = ctx.currentTime + .004) {
@@ -278,7 +279,7 @@ export function createEngine(ctx, { rnd = Math.random, offline = false } = {}) {
     let p = Math.max(.4, Math.min(3, +o.pitch || 1)), step = o.step;
     // combo/star：pitch 比例會吸附到五聲音階的階數，永遠和配樂同調
     if (name === 'combo' || name === 'star') { if (step == null) step = Math.round(Math.log2(p) * 5); p = 1; step = Math.max(-3, Math.min(10, step)); }
-    const out = G(Math.max(0, Math.min(2, o.gain ?? 1)), P(o.pan || 0, sfxBus)), wet = G(1, out);
+    const out = G(Math.max(0, Math.min(2, o.gain ?? 1)) * 10 ** ((TRIM[name] || 0) / 20), P(o.pan || 0, sfxBus)), wet = G(1, out);
     const send = G(/allin|boss|win|star|level|reveal/.test(name) ? .3 : .1, sfxVerb); out.connect(send);
     f(S(t, out, wet, p), { step });
     const d = DUCK[name];

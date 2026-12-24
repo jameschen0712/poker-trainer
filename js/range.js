@@ -15,6 +15,8 @@ const pctMap = {};
 export const pctOf = h => pctMap[handKey(h[0], h[1])];
 // 面對 frac 倍底池的下注，大約要多強的牌（百分位）才會繼續；數值由模擬校準
 const callT = f => Math.min(.90, .46 + .36 * f - .04 * f * f);
+// 再愛棄牌的人拿到前一成多的牌也不會棄，所以門檻有上限
+const callAt = (f, adj) => Math.min(.87, callT(f) + adj);
 const sig = x => x > 8 ? 1 : x < -8 ? 0 : 1 / (1 + Math.exp(-x));
 
 export const STYLES = {
@@ -31,17 +33,20 @@ export function profile(x) {
   if (x && x.lo) return x;
   const st = STYLES[x?.style || x] || STYLES.tag, L = LVADJ[x?.level]; if (!L) return st;
   const key = (x.style || '') + x.level; let v = prof.get(key);
+  if (!v && x.level === 'hard') { // 高手有個性，但不會極端到一直虧：往標準打法靠四成
+    v = { ...st }; for (const k of ['lo', 'call', 'r3', 'bluff', 'val', 'adj', 'raise']) v[k] = st[k] * .6 + STYLES.tag[k] * .4; prof.set(key, v);
+  }
   if (!v) prof.set(key, v = { ...st, call: st.call * (L.call || 1), r3: st.r3 * (L.r3 || 1), bluff: st.bluff * (L.bluff || 1), adj: st.adj + (L.adj || 0), raise: st.raise * (L.raise || 1) });
   return v;
 }
 const lim = (x, a, b) => Math.max(a, Math.min(b, x));
 // 沒有資料時模型的中間值；coach.heroModel 樣本少時會往這裡收斂
-export const MODEL0 = { vpip: 1, pfr: 1, threeBet: 1, foldToBet: .42, foldToOpen: 1, foldTo3bet: .55, bluff: .30, aggr: .42 };
+export const MODEL0 = { vpip: 1, pfr: 1, threeBet: 1, foldToBet: .55, foldToOpen: 1, foldTo3bet: .55, bluff: .12, aggr: .45 };
 // 把玩家習慣模型換成範圍估計用的打法數值。vpip/pfr/threeBet/foldToOpen 是相對於一般人的倍數
 export function heroStyle(m) {
   const x = { ...MODEL0, ...m }, b = STYLES.tag;
-  return { name: '玩家', desc: '', lo: lim(b.lo * x.pfr, .35, 2.2), call: lim(x.vpip * (2 - lim(x.foldToOpen, .5, 1.6)), .4, 2.4), r3: lim(x.threeBet, .3, 2.5),
-    bluff: lim(x.bluff, .05, .65), val: lim(b.val * Math.pow(x.aggr / MODEL0.aggr, .5), .45, .95), adj: lim((x.foldToBet - MODEL0.foldToBet) * 1.1, -.30, .34), raise: lim(b.raise * x.aggr / MODEL0.aggr, .15, .8) };
+  return { name: '玩家', desc: '', known: true, lo: lim(b.lo * x.pfr, .35, 2.2), call: lim(x.vpip * (2 - lim(x.foldToOpen, .5, 1.6)), .4, 2.4), r3: lim(x.threeBet, .3, 2.5),
+    bluff: lim(b.bluff * Math.sqrt(x.bluff / MODEL0.bluff), .08, .6), val: lim(b.val * Math.pow(x.aggr / MODEL0.aggr, .4), .5, .95), adj: lim((x.foldToBet - MODEL0.foldToBet) * 1.2 - .06, -.32, .30), raise: lim(b.raise * x.aggr / MODEL0.aggr, .15, .8) };
 }
 const OPEN = { UTG: .17, HJ: .21, CO: .28, BTN: .44, SB: .40, BB: .40 };
 const DEFBB = { UTG: .28, HJ: .31, CO: .38, BTN: .50, SB: .60, BB: .60 };
@@ -162,7 +167,7 @@ export function rangesFor(s, viewer, styleOf, acts = s.actions, board = null) {
       } else {
         const { eff, draw } = strengths(s.board.slice(0, [0, 3, 4, 5][a.street]));
         const frac = a.t === 'raise' ? Math.min(2, (a.to - a.curBet) / Math.max(1, a.pot)) : Math.min(2, a.toCall / Math.max(1, a.pot - a.toCall));
-        const tv = (a.toCall ? .86 : .70) + frac * .06, tc = callT(frac) + st.adj;
+        const tv = (a.toCall ? .86 : .70) + frac * .06, tc = callAt(frac, st.adj);
         for (let k = 0; k < 1326; k++) if (w[k]) {
           const e = eff[k];
           w[k] *= a.t === 'raise' ? st.val * sig((e - tv) / .05) + st.bluff * (a.toCall ? .25 : .7) * (.35 + draw[k] * 2.5) + .01
@@ -202,7 +207,7 @@ export function equity(hero, board, ranges, iters) {
   return done ? sum / done : 0;
 }
 // 下注後對手會繼續的機率；和 rangesFor 用同一套門檻
-export const contProb = (e, frac, st, raised) => sig((e - (Math.min(.93, callT(Math.min(2, frac)) + (raised ? .08 : 0)) + st.adj)) / .07);
+export const contProb = (e, frac, st, raised) => sig((e - callAt(Math.min(2, frac), st.adj + (raised ? .08 : 0))) / .07);
 // 同一批模擬牌局一次算出過牌／跟注的勝率，以及每個下注大小的價值（單位：籌碼，相對於現在棄牌＝0）
 // sizes: [{add 我再放多少, need 每位對手要補多少, frac 相對底池大小, raised}]，盡量用機率期望值取代抽樣來降低雜訊
 export function evTable(hero, board, ranges, styles, pot, toCall, sizes, iters) {

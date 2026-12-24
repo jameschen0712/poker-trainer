@@ -1,10 +1,10 @@
 // 難度階梯：同風格 6 人桌，三個較強對三個較弱；同一副牌換邊再打一次以降低運氣
 // 用法 node tools/ladder.mjs [每組副數] [人數] [起始BB]
 import { deal } from '../js/table.js'; import { act } from '../js/engine.js'; import { decide } from '../js/bot.js';
-export function match(A, B, N, { n = 6, stack = 100 } = {}) {
+export function match(A, B, N, { n = 6, stack = 100, rand = Math.random } = {}) {
   let sum = 0, sq = 0;
   for (let h = 0; h < N; h++) {
-    const d = Array.from({ length: 52 }, () => Math.random()); let tot = 0;
+    const d = Array.from({ length: 52 }, rand); let tot = 0;
     for (const flip of [0, 1]) {
       let k = 0; const pl = Array.from({ length: n }, (_, i) => (i + flip) % 2 ? B : A), s = deal(pl, h % n, () => d[k++], pl.map(() => stack * 100));
       while (!s.done) act(s, decide(s, i => pl[i]));

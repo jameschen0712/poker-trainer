@@ -71,7 +71,7 @@ function fadeOut(d, sec) {
 }
 function begin() {
   const id = want, my = ++token;
-  if (cur && cur.id === id) return;
+  if (id && vol.music && cur?.id === id) return;
   if (!id || !vol.music) { if (cur) { fadeOut(cur, 1.2); cur = null; } return; }
   const jobs = eng.needs(id);
   const step = quiet(() => {

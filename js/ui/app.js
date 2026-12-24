@@ -1,0 +1,231 @@
+/* 《河牌夜》進入點：ctx、路由、彈窗、成就。契約見 docs/UI.md，這裡補充 ctx 多出來的東西：
+
+   ctx.topbar(title, {right, onBack}) → HTMLElement   共用頂列（返回鍵＋標題，right 可放元素），不傳 onBack 就是 ctx.back()
+   ctx.el(html) → 第一個元素；ctx.esc(文字) → 跳脫後的 HTML
+   ctx.bump(stat, n) / ctx.peak(stat, v)   記成就計數（之後呼叫 persist() 才會檢查並跳出成就提示）
+   ctx.persist()      立即存檔，並自動跳出「新成就」提示
+   ctx.addHand(h)     只存手牌與統計，回傳新解鎖成就 [{id,name,desc}]；**提示也由這裡自動跳出**，牌桌不用再 toast。不含經驗值，請自己呼叫 game.gradeHand
+   ctx.settle(match, result, {story}) result 是 game.settle() 的回傳值（請先呼叫 game.settle 再呼叫這個）。
+        經驗條、升級畫面、第一次打贏魔王的劇情與紀念牌都在裡面做完，不用再呼叫 levelUp。之後照回傳值導頁：
+        'next' → go('map', {focus:true})；'map' → go('map')；'retry' → 同樣參數再開一場；'boss' → go('play', {mode:'boss', venue})
+   ctx.levelUp(from,to) 只在有升級時播放；沒有新獎勵時是約 1 秒的橫幅，有新牌背／桌布時會等玩家按確定
+   ctx.settings.skin 為 null 代表「跟著場景」：tableSkin(settings.skin || 場景.skin || 'classic')
+   ctx.overlay(el, onClose) → close()   疊一層（返回鍵／Esc 會先關它）；onClose 在關閉時呼叫一次
+   按鈕音效：外框會自動幫按鈕播 'tap'；自己有聲音的按鈕加 data-sfx=""，要換聲音加 data-sfx="open"
+   可捲動：root 預設可直向捲動；牌桌畫面（play、tutorial）不捲動。安全區用 var(--sat) var(--sab) var(--sal) var(--sar)
+   導頁：目標畫面若已在返回堆疊裡，會退回到那一層；replay 例外，永遠是疊上去 */
+import * as G from '../game.js';
+import * as store from '../store.js';
+
+const $ = q => document.querySelector(q);
+const app = $('#app'), mods = {};
+const SCREENS = { title: './title.js', map: './map.js', play: './table.js', tutorial: './tutorial.js', drill: './drill.js', notes: './notes.js', collection: './collection.js', settings: './settings.js' };
+const NAMES = { title: '標題', map: '生涯', play: '牌桌', tutorial: '教學', drill: '特訓場', notes: '牌譜', collection: '收藏', settings: '設定' };
+const WIPE = new Set(['play', 'tutorial', 'drill']);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+export const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+
+// ---------- 模組載入：失敗可重試，壞掉的畫面不影響其他畫面 ----------
+const load = (path, retry = 0) => mods[path] ||= import(path + (retry ? `?r=${retry}` : '')).catch(e => { delete mods[path]; throw e; });
+let audio = null, fx = null, C = null, Art = null, heard = false;
+const audioReady = load('../audio.js').then(m => { audio = m; audio.setVolumes(settings); if (track !== undefined) audio.music(track); if (heard) audio.unlock(); }).catch(() => {});
+const fxReady = load('../fx.js').then(m => { fx = m; applySpeed(); }).catch(() => {});
+const content = async () => C ||= await load('../content.js');
+const art = async () => Art ||= await load('../art/cards.js');
+
+const save = store.loadSave(), settings = store.loadSettings(), hands = [];
+let track, stale = false, warned = false, opened = false;
+const applySpeed = () => fx?.speed({ normal: 1, fast: 1.6, turbo: 2.6 }[settings.speed] || 1);
+
+const ready = (async () => {
+  const ok = await store.open(); opened = true; if (!ok) return warnMemory();
+  try { const saved = await store.all(), have = new Set(hands.map(h => h.id)); hands.push(...saved.filter(h => !have.has(h.id))); hands.sort((a, b) => b.t - a.t); } catch (e) { console.error(e); }
+})();
+async function reloadHands() { try { const l = await store.all(); hands.length = 0; for (const h of l) hands.push(h); stale = false; } catch { /* 下次再試 */ } }
+
+// ---------- ctx ----------
+const ctx = {
+  save, settings, hands, ready, el, esc,
+  store,
+  bump: (k, n = 1) => G.bump(save, k, n), peak: (k, v) => G.peak(save, k, v),
+  persist() { try { const n = checkAch(); store.saveSettings(settings); store.saveSave(save); audio?.setVolumes(settings); applySpeed(); announce(n); warnMemory(); } catch (e) { console.error(e); } },
+  async addHand(h) {
+    if (hands.some(x => x.id === h.id)) return [];
+    hands.unshift(h); await content().catch(() => {});
+    try { countHand(h); } catch (e) { console.error(e); }
+    const got = checkAch(); store.saveSave(save); announce(got);
+    try { await store.put([h]); warnMemory(); } catch (e) { console.error(e); ctx.toast('這手沒有存成功，請到設定匯出備份', 'info'); }
+    return got;
+  },
+  go, back, toast, confirm: ask, topbar, overlay,
+  story: async (lines, o) => { try { return await (await load('./story.js')).play(lines, ctx, o); } catch (e) { console.error(e); } },
+  async settle(match, result, o = {}) {
+    try { await content(); countMatch(match, result); ctx.persist(); } catch (e) { console.error(e); }
+    try { return await (await load('./settle.js')).show(match, result, ctx, o); }
+    catch (e) { console.error(e); const s = result.win !== undefined ? (result.win ? '你贏了這場單挑' : '這場單挑輸了') : `這場拿到 ${result.stars} 顆星`; return await ask(`${s}，決策分 ${result.score}。`, { ok: '再打一場', cancel: '回地圖' }) ? 'retry' : 'map'; }
+  },
+  async levelUp(from, to) { if (to > from) try { await (await load('./settle.js')).levelUp(from, to, ctx); } catch (e) { console.error(e); } },
+  music(id) { track = id; audio?.music(id); },
+  sfx(name, o) { audio?.sfx(name, o); },
+};
+export default ctx;
+function warnMemory() { if (opened && !warned && !store.status().ok) { warned = true; toast('這個瀏覽器不能存檔（可能是無痕模式），關掉網頁後紀錄會消失', 'info', 5200); } }
+
+// ---------- 成就統計 ----------
+const okay = r => r.g === 'good' || r.g === 'ok';
+function countHand(h) {
+  const b = ctx.bump, rev = h.rev || [], n = h.players.length, net = h.net;
+  const pos = (h.button - 0 + n) % n;                              // 0＝玩家是莊家、1＝玩家在 CO（6 人桌）
+  b('hands');
+  for (const r of rev) {
+    const a = h.actions[r.k]; if (!a) continue;
+    if (r.g === 'good') {
+      b('goodDecisions');
+      if (a.t === 'fold') b('goodFolds');
+      if (a.t === 'call' && r.street > 0) b('oddsCalls');
+      if (a.t === 'raise' && r.street === 3) b('valueBets');
+      if (a.t === 'raise' && r.street === 0 && n > 2 && pos <= 1 && !h.actions.slice(0, r.k).some(x => x.t === 'raise')) b('lateOpens');
+    }
+    if (a.t === 'fold' && r.street === 0) { const [x, y] = h.holes[0], q = [x >> 2, y >> 2].sort((p, z) => p - z); if (q[0] === 0 && q[1] === 5 && (x & 3) !== (y & 3)) b('fold72'); }
+  }
+  if (net < 0 && rev.length && rev.every(okay)) { b('goodLosses'); if (h.holes[0].every(c => c >> 2 === 12)) b('acesLost'); }
+}
+function countMatch(m, r) {
+  if (m.counted) return; m.counted = true;
+  const b = ctx.bump;
+  if (m.kind === 'boss') { const k = 'lost.' + m.venue; if (!r.win) ctx.peak(k, 1); else if (save.stats[k]) { b('bossRetryWins'); save.stats[k] = 0; } return; }
+  if (m.played < m.hands) return;
+  b('matches');
+  if (!m.errs.some(e => e.g === 'bad')) b('cleanMatches');
+  if (r.score >= 90) b('highScoreMatches');
+  let s = m.start, low = s; for (const id of m.ids) { const h = hands.find(x => x.id === id); if (h) low = Math.min(low, s += h.net); }
+  if (low < 5000 && m.stacks[0] > 0) b('comebacks');
+}
+function checkAch() {
+  if (!C) { content().catch(() => {}); return []; }
+  const vs = G.ORDER_V.map(id => G.venue(save, id));
+  ctx.peak('starsTotal', vs.reduce((t, v) => t + v.stars, 0)); ctx.peak('bosses', vs.filter(v => v.boss).length); ctx.peak('level', G.level(save.xp).lv);
+  const got = C.ACHIEVEMENTS.filter(a => !save.ach[a.id] && (save.stats[a.stat] || 0) >= a.goal);
+  for (const a of got) save.ach[a.id] = Date.now();
+  return got;
+}
+function announce(list) { list.forEach(a => toast(a.name, 'trophy', 3000, '新成就')); if (list.length) ctx.sfx('unlock'); }
+
+// ---------- 提示 ----------
+const queue = []; let showing = false;
+function toast(text, iconName, ms = 2200, label = '') { if (queue.some(q => q[0] === text) || queue.now === text) return; queue.push([text, iconName, ms, label]); if (!showing) nextToast(); }
+async function nextToast() {
+  showing = true;
+  while (queue.length) {
+    const [text, name, ms, label] = queue.shift(); queue.now = text;
+    const A = name && await art().catch(() => null);
+    const t = el(`<div class="a-toast${label ? ' gold' : ''}">${A ? A.icon(name) : ''}<span>${label ? `<small>${esc(label)}</small>` : ''}${esc(text)}</span></div>`);
+    $('#toast').append(t); await wait(queue.length > 1 ? Math.min(ms, 1500) : ms); t.classList.add('bye'); await wait(200); t.remove();
+  }
+  queue.now = null; showing = false;
+}
+
+// ---------- 疊層與確認 ----------
+const layers = [];
+function overlay(node, onClose) {
+  const prev = document.activeElement;
+  const o = { node, close() { const i = layers.indexOf(o); if (i < 0) return; layers.splice(i, 1); node.classList.add('bye'); setTimeout(() => node.remove(), calm() ? 0 : 180); inert(); if (prev?.isConnected) prev.focus({ preventScroll: true }); onClose?.(); } };
+  layers.push(o); $('#layers').append(node); inert(); sentinel();
+  if (!node.contains(document.activeElement)) (node.querySelector('[autofocus]') || node).focus?.({ preventScroll: true });
+  return o.close;
+}
+function inert() { app.inert = layers.length > 0; layers.forEach((l, i) => { l.node.inert = i < layers.length - 1; }); }
+function ask(text, { ok = '確定', cancel = '取消', danger = false } = {}) {
+  return new Promise(done => {
+    let v = false;
+    const n = el(`<div class="a-modal" role="alertdialog" aria-modal="true" tabindex="-1" aria-label="${esc(text)}"><div class="panel a-ask"><p>${esc(text).replace(/\n/g, '<br>')}</p><div class="a-row">${cancel ? `<button class="btn ghost" data-v="0">${esc(cancel)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" data-v="1" autofocus>${esc(ok)}</button></div></div></div>`);
+    const close = overlay(n, () => done(v));
+    n.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v === '1'; close(); } else if (e.target === n) close(); });
+  });
+}
+const BACK = '<svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5L7.5 12L14.5 19"/></svg>';
+function topbar(title, { right, onBack } = {}) {
+  const n = el(`<header class="a-top"><button class="a-iconbtn" aria-label="返回" data-sfx="close">${BACK}</button><h1>${esc(title)}</h1><div class="a-top-r"></div></header>`);
+  n.firstElementChild.onclick = () => (onBack || back)(); if (right) n.lastElementChild.append(right); return n;
+}
+
+// ---------- 路由 ----------
+const stack = []; let cleanup = null, token = 0, cur = null, unlockTable = null;
+async function go(screen, params = {}) {
+  if (!SCREENS[screen]) screen = 'title';
+  const my = ++token; busy(true);
+  try {
+    if (screen !== 'title') await ready;
+    if (stale && ['notes', 'title', 'map'].includes(screen)) await reloadHands();
+    if (screen === 'play' && ['match', 'boss', 'resume'].includes(params.mode) && !await lockTable()) { if (my === token) { busy(false); await ask('另一個分頁正在打生涯的牌局。先把那邊關掉，再從這裡繼續。', { ok: '知道了', cancel: '' }); if (!cur) go('title'); } return; }
+    if (screen === 'play') await met(params).catch(() => {});
+  } catch (e) { console.error(e); }
+  if (my !== token) return;
+  await show(screen, params, my, 0);
+}
+async function show(screen, params, my, retry) {
+  let mod, err; const w = WIPE.has(screen) && cur && !calm() ? wipe() : null;
+  try { mod = await load(SCREENS[screen], retry); } catch (e) { err = e; }
+  await w?.shut; if (my !== token) { w?.open(); return; }
+  while (layers.length) layers[layers.length - 1].close();
+  try { fx?.skip(); cleanup?.(); } catch (e) { console.error(e); } cleanup = null;
+  if (cur === 'play' && !(screen === 'play' && ['match', 'boss', 'resume'].includes(params.mode))) { unlockTable?.(); unlockTable = null; }
+  const replay = screen === 'play' && params.mode === 'replay', at = replay ? -1 : stack.findIndex(s => s.screen === screen && s.params.mode !== 'replay');
+  if (at >= 0) stack.length = at; if (screen === 'title') stack.length = 0; if (!stack.length && screen !== 'title') stack.push({ screen: 'title', params: {} });
+  stack.push({ screen, params }); cur = screen; sentinel();
+  const root = el(`<main class="a-screen a-s-${screen}${w ? '' : ' a-enter'}" tabindex="-1" aria-label="${NAMES[screen]}"></main>`);
+  app.replaceChildren(root); document.title = screen === 'title' ? '河牌夜' : `${NAMES[screen]}｜河牌夜`; $('#boot')?.remove(); busy(false);
+  if (!err) try { cleanup = await mod.mount(root, ctx, params); if (my !== token && !root.isConnected) { cleanup?.(); cleanup = null; } } catch (e) { err = e; }
+  if (err && my === token) broken(root, screen, params, err, retry);
+  else root.focus({ preventScroll: true });
+  w?.open();
+}
+function broken(root, screen, params, err, retry) {
+  console.error(err);
+  const home = screen === 'title';
+  root.replaceChildren(el(`<div class="a-broken"><div class="panel"><h2>${home ? '遊戲沒有載入完成' : `「${NAMES[screen]}」打不開`}</h2><p>可能是網路斷了，或遊戲剛更新。你的紀錄都還在，不會消失。</p><div class="a-row">${home ? '' : '<button class="btn" data-a="back">回標題</button>'}<button class="btn primary" data-a="${retry ? 'reload' : 'again'}">${retry ? '重新整理' : '再試一次'}</button></div></div></div>`));
+  root.onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'back') go('title'); if (a === 'reload') location.reload(); if (a === 'again') { delete mods[SCREENS[screen]]; stack.pop(); show(screen, params, ++token, Date.now() % 1e6); } };
+}
+function back() { if (layers.length) return layers[layers.length - 1].close(); if (stack.length < 2) return go('title'); stack.pop(); const s = stack.pop(); go(s.screen, s.params); }
+// 手機的返回鍵／手勢：用一格瀏覽紀錄接住，先關疊層，再退回上一個畫面
+let armed = false;
+function sentinel() { if (armed || (stack.length < 2 && !layers.length)) return; try { history.pushState({ river: 1 }, ''); armed = true; } catch { /* 內嵌環境不支援 */ } }
+addEventListener('popstate', () => { armed = false; if (layers.length || stack.length > 1) { back(); setTimeout(sentinel, 0); } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { if (layers.length) { e.preventDefault(); layers[layers.length - 1].close(); } } });
+let busyT; function busy(on) { clearTimeout(busyT); if (on) busyT = setTimeout(() => $('#busy').hidden = false, 350); else $('#busy').hidden = true; }
+function wipe() {
+  const n = el('<div class="a-wipe" aria-hidden="true"><i></i><i></i><i></i></div>'); document.body.append(n);
+  return { shut: wait(230), open() { n.classList.add('out'); setTimeout(() => n.remove(), 320); } };
+}
+// 同一場生涯只讓一個分頁打，避免重複領獎或蓋掉進度；分頁關掉會自動放開
+function lockTable() {
+  if (unlockTable || !navigator.locks) return true;
+  return new Promise(ok => { navigator.locks.request('river-night-table', { ifAvailable: true }, l => { if (!l) return void ok(false); return new Promise(free => { unlockTable = free; ok(true); }); }).catch(() => ok(true)); });
+}
+async function met(p) {
+  await content(); const v = C.VENUES.find(x => x.id === (p.venue || (p.mode === 'resume' && save.match?.venue)));
+  const boss = p.mode === 'boss' || (p.mode === 'resume' && save.match?.kind === 'boss');
+  const ids = p.mode === 'free' ? settings.freeSeats : v ? (boss ? [v.boss] : C.LINEUPS[v.id]) : [];
+  let n = 0; for (const id of ids) if (!save.seen['c.' + id]) { save.seen['c.' + id] = 1; n++; } if (n) ctx.persist();
+}
+
+// ---------- 全域事件 ----------
+addEventListener('click', e => {
+  const b = e.target.closest?.('button,[role=button],summary,a'); if (!b || b.disabled) return;
+  const s = b.dataset.sfx ?? 'tap'; if (s) ctx.sfx(s);
+}, true);
+for (const e of ['pointerdown', 'keydown', 'click']) addEventListener(e, () => { heard = true; audio?.unlock(); }, { capture: true, passive: true });
+store.onOtherTab(() => { stale = true; if (store.pull(save) === 'reset') { hands.length = 0; reloadHands(); } });
+addEventListener('pagehide', () => { try { store.saveSettings(settings); store.saveSave(save); } catch { /* 盡力 */ } });
+
+// ---------- 啟動：先畫標題，其他模組等畫面閒下來才一個一個載入 ----------
+const bootParams = new URLSearchParams(location.search);
+if (bootParams.has('debug')) window.ctx = ctx;
+go(bootParams.get('screen') || 'title', { mode: bootParams.get('mode') || undefined, venue: bootParams.get('venue') || undefined });
+content().then(() => ctx.persist()).catch(() => {});
+(async () => {
+  await Promise.all([ready, audioReady, fxReady]); await wait(900);
+  for (const p of ['./map.js', './story.js', './table.js', './settle.js', './notes.js', './drill.js', './tutorial.js', './collection.js', './settings.js']) { await new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 800 })); await load(p).catch(() => {}); }
+})();
