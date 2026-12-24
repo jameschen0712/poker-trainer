@@ -43,6 +43,11 @@ export function mount(root, ctx, params) {
   }
   async function exportFile() {
     await ctx.refresh();                                           // 其他分頁剛打的手牌也要一起匯出
+    // iPhone（尤其是加到主畫面後）沒有可靠的檔案下載，改用分享選單「儲存到檔案」
+    if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform))) try {
+      const f = new File([store.pack(hands, save, settings)], `river-night-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' });
+      if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f] }); settings.backup = hands.length; ctx.persist(); draw(); ctx.toast('備份檔已匯出', 'check', 3000); return; }
+    } catch (e) { if (e?.name === 'AbortError') return; }
     const u = URL.createObjectURL(new Blob([store.pack(hands, save, settings)], { type: 'application/json' })), a = document.createElement('a');
     a.href = u; a.download = `river-night-${new Date().toLocaleDateString('sv')}.json`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 20000);
     settings.backup = hands.length; ctx.persist(); draw(); ctx.toast(window.self !== window.top ? '如果沒有下載，請改用正式網址匯出' : '備份檔已匯出', 'check', 3000);

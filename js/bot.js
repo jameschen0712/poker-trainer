@@ -151,7 +151,7 @@ function postHard(x) {
     const foe = o.opp === 1 && me && o.rg[0].i, k = foe === false ? null : x.who(foe);
     if (k && !s.P[i].bet && k.level === 'hard' && k.style !== 'nit') { // 新手和中階很少詐唬，照勝率算就好
       const f = L.toCall / Math.max(1, o.pot - L.toCall), any = x.model && foe === x.seat ? read(foe).any || 0 : 0;
-      if (selfRank(s, i, { ...st, val: .95, self: true }) >= 1 - (o.last ? .88 : s.street === 2 ? 1.03 : .97) * (1 + .2 * any) / (1 + f)) { best = { t: 'call' }; v = 0; }
+      if (selfRank(s, i, { ...st, val: .95, self: true }) >= 1 - (o.last ? 1 : s.street === 2 ? 1.03 : .97) * (1 + .2 * any) / (1 + f)) { best = { t: 'call' }; v = 0; }
     }
   }
   for (const b of o.bets) {

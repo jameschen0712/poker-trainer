@@ -129,7 +129,7 @@ export function kit(seed = 7) {
   };
   // 同一路徑描兩次（深色外框＋亮線）
   const dbl = (d, w1, c, w2, op = 1) => { const i = sym('d' + d, () => `<path d="${d}"/>`); return `<use href="#${i}" fill="none" stroke-width="${w1}" opacity="${op}"/><use href="#${i}" fill="none" stroke="${c}" stroke-width="${w2}"/>`; };
-  const wrap = (...a) => svg(...a).replace(/(?<![\d.])0\.(?=\d)/g, '.').replace(/ x="0" y="0"/g, '').replace(/(d="[^"]*")/g, m => m.replace(/ -/g, '-'));
+  const wrap = (...a) => svg(...a).replace(/(^|[^\d.])0\.(?=\d)/g, '$1.').replace(/ x="0" y="0"/g, '').replace(/(d="[^"]*")/g, m => m.replace(/ -/g, '-'));
   const svg = (body, vb, par, shift, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" preserveAspectRatio="${par}" ${extra}aria-hidden="true">${shift ? `<style>@media(min-aspect-ratio:3/4){.${uid}s{transform:translateY(${shift[0]}px)}}@media(min-aspect-ratio:1/1){.${uid}s{transform:translateY(${shift[1]}px)}}@media(min-aspect-ratio:7/5){.${uid}s{transform:translateY(${shift[2]}px)}}</style>` : ''}<defs>${defs}</defs><g ${shift ? `class="${uid}s" ` : ''}stroke="${LINE}" stroke-width="0" stroke-linejoin="round" stroke-linecap="round" font-family="${FONT}" font-weight="900" text-anchor="middle">${body}</g></svg>`;
   // 磚牆紋
   const brick = (d, c, o = .42, w = 48, h = 22) => path(d, pat(w, h * 2, line(`M0 1H${w}M0 ${h + 1}H${w}M10 1v${h}M${w / 2 + 10} ${h + 1}v${h}`, c, 1.6)), 0, `opacity="${o}"`);

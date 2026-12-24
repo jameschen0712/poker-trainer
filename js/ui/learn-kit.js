@@ -36,7 +36,8 @@ const ALIAS = { 收價值: '價值下注', 賠率: '底池賠率', 莊家: '莊�
 const SKIP = new Set(['底牌', '公牌', '下注', '跟注', '加注', '棄牌', '過牌', '全下', '翻牌', '轉牌', '河牌', '翻牌前', '底池', '單挑']);
 for (const [k, v] of Object.entries(ALIAS)) if (!TERM.has(v)) delete ALIAS[k];
 const WORDS = [...new Set([...TERM.keys(), ...Object.keys(ALIAS)])].filter(w => w && !SKIP.has(w)).sort((a, b) => b.length - a.length);
-const RE = WORDS.length ? new RegExp(WORDS.map(w => /^[A-Za-z]+$/.test(w) ? `(?<![A-Za-z])${w}(?![A-Za-z])` : w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
+// 不用 lookbehind：iOS 16.3 以前遇到會整個模組載入失敗。英文詞前面是不是字母，改在 terms 裡檢查
+const RE = WORDS.length ? new RegExp(WORDS.map(w => /^[A-Za-z]+$/.test(w) ? `${w}(?![A-Za-z])` : w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
 /** 回傳 rich(text)：跳脫後把第一次出現的術語包成可點的詞（用 span 才不會破壞中文標點避頭尾） */
 export function terms(seen = new Set()) {
   return text => {
@@ -44,7 +45,7 @@ export function terms(seen = new Set()) {
     let out = '', at = 0;
     for (const m of text.matchAll(RE)) {
       const key = ALIAS[m[0]] || m[0];
-      if (seen.has(key)) continue;
+      if (seen.has(key) || /^[A-Za-z]/.test(m[0]) && /[A-Za-z]/.test(text[m.index - 1] || '')) continue;
       seen.add(key);
       out += esc(text.slice(at, m.index)) + `<span role="button" tabindex="0" class="n-term" data-term="${esc(key)}" aria-label="${esc(m[0])}，看解釋">${esc(m[0])}</span>`;
       at = m.index + m[0].length;

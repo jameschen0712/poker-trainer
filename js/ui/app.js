@@ -238,12 +238,22 @@ for (const e of ['pointerdown', 'keydown', 'click']) addEventListener(e, () => {
 store.onOtherTab(isSave => { if (!isSave) { store.pullSettings(settings); audio?.setVolumes(settings); applySpeed(); return; } stale = true; if (store.pull(save) === 'reset') { hands.length = 0; reloadHands(); } });
 addEventListener('pagehide', () => { try { store.saveSettings(settings); store.saveSave(save); } catch { /* 盡力 */ } });
 
+// 標題出來後，把其餘模組的檔案一次抓進快取（不執行）。原本要一層一層等，慢速網路約 11 秒才備齊，斷線或太快點進牌桌會打不開。
+// 檔名對照來自 tools/stamp.mjs 寫進 index.html 的 import map；開發模式沒有對照表就跳過
+async function warm() {
+  try {
+    const m = JSON.parse(document.querySelector('script[type=importmap]')?.textContent || '{}').imports || {};
+    if (navigator.connection?.saveData) return;
+    await Promise.all(Object.values(m).map(u => new URL(u, document.baseURI).href).filter(u => !performance.getEntriesByName(u).length).map(u => fetch(u, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => {})));
+  } catch { /* 沒抓到就照舊用到再載 */ }
+}
+
 // ---------- 啟動：先畫標題，其他模組等畫面閒下來才一個一個載入 ----------
 const bootParams = new URLSearchParams(location.search);
 if (bootParams.has('debug')) window.ctx = ctx;
 go(bootParams.get('screen') || 'title', { mode: bootParams.get('mode') || undefined, venue: bootParams.get('venue') || undefined });
 content().then(() => ctx.persist()).catch(() => {});
 (async () => {
-  await Promise.all([ready, audioReady, fxReady]); await wait(900);
-  for (const p of ['./map.js', './story.js', './table.js', './settle.js', './notes.js', './drill.js', './tutorial.js', './collection.js', './settings.js']) { await new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 800 })); await load(p).catch(() => {}); }
+  await Promise.all([ready, audioReady, fxReady]); await wait(900); await warm();
+  for (const p of ['./map.js', './story.js', './table.js', './settle.js', './notes.js', './drill.js', './tutorial.js', './collection.js', './settings.js']) { await new Promise(r => window.requestIdleCallback ? requestIdleCallback(r, { timeout: 800 }) : setTimeout(r, 250)); await load(p).catch(() => {}); }
 })();

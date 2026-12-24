@@ -25,14 +25,20 @@ function wake() {
   if (!ctx || paused || hidden() || ctx.state === 'running' || ctx.state === 'closed') return;
   ctx.resume()?.catch?.(() => {});
 }
+// iOS 從背景或通話回來，偶爾狀態寫著 running 但時鐘不走、完全沒聲音：重新暫停再叫醒
+let probe = 0;
+function check() {
+  if (!ctx) return; const t = ctx.currentTime; clearTimeout(probe);
+  probe = setTimeout(quiet(() => { if (!paused && !hidden() && ctx.state === 'running' && ctx.currentTime === t) ctx.suspend().then(() => ctx.resume()).catch(() => {}); }), 600);
+}
 function listen() {
   if (listening || typeof document === 'undefined') return;
   listening = true;
   // iOS 來電／鎖屏後狀態會變成 interrupted，下一次觸控再叫醒
   for (const e of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(e, quiet(wake), { passive: true, capture: true });
-  document.addEventListener('visibilitychange', quiet(() => (hidden() ? rest() : (wake(), pump()))));
+  document.addEventListener('visibilitychange', quiet(() => (hidden() ? rest() : (wake(), pump(), check()))));
   addEventListener('pagehide', quiet(rest));
-  addEventListener('pageshow', quiet(() => { wake(); pump(); }));
+  addEventListener('pageshow', quiet(() => { wake(); pump(); check(); }));
 }
 function rest() { clearTimeout(timer); timer = 0; if (ctx?.state === 'running') ctx.suspend()?.catch?.(() => {}); }
 

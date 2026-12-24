@@ -746,17 +746,25 @@ const AMB = {
       g.globalAlpha = .12 + p.v / 4200; g.strokeStyle = '#dbe6ff'; g.lineWidth = 1; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x + 2.4, p.y - 20); g.stroke();
     } }
 };
+// 省電規則：20–24fps、解析度上限 1 倍（粒子本來就是糊的）；演特效、被彈窗蓋住、切到背景、30 秒沒人碰時都停。
+// 畫面跟不上就自動降級：2 正常 → 1 粒子減半＋15fps → 0 靜態一張。<html data-lite> 供 CSS 關掉裝飾動畫。
+let quality = (navigator.deviceMemory || 8) <= 3 ? 1 : 2, auto = true, touched = 0;
+const lite = () => { if (quality < 2) document.documentElement.dataset.lite = quality; };
+const FPS = { title: 24, theater: 15, harbor: 12, alley: 20 }, RES = { alley: .5, harbor: .4 }, REST = 30000;   // 煙霧用低解析度畫再放大，看不出差別
+// 手動指定（設定頁的「省電」可以用）；指定後不再自動降級
+export const setQuality = q => { auto = false; quality = clamp(q | 0, 0, 2); if (quality > 1) delete document.documentElement.dataset.lite; else lite(); for (const s of scenes.values()) s.play(); return quality; };
 export function ambient(venueId, canvas) {
   scenes.get(canvas)?.stop();
   const def = AMB[venueId], ret = stop => Object.assign(Promise.resolve(), { stop });
   if (!def || !canvas?.getContext) return ret(() => {});
   const g = canvas.getContext('2d'), d = { w: 0, h: 0, m: def.m }, ps = [];
-  let raf = 0, last = 0, T = 0, on = true;
-  const k = min(1.5, devicePixelRatio || 1);
+  let raf = 0, timer = 0, last = 0, T = 0, on = true, late = 0, seen = 0;
+  const k = RES[venueId] || 1;
   const draw = dt => {
     T += dt;
     g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, d.w, d.h);
-    for (const p of ps) def.draw(g, p, d, dt, T);
+    const n = quality > 1 ? ps.length : ps.length / 2;
+    for (let i = 0; i < n; i++) def.draw(g, ps[i], d, dt, T);
     g.globalAlpha = 1;
   };
   const size = () => {
@@ -768,19 +776,27 @@ export function ambient(venueId, canvas) {
     if (first) for (let i = 0; i < def.n; i++) { const p = {}; def.init(p, d, i); ps.push(p); }
     draw(0);
   };
-  // 氣氛粒子 30fps 就夠，省電
+  const halt = () => { clearTimeout(timer); cancelAnimationFrame(raf); timer = raf = 0; };
+  // 用計時器排下一格，兩格之間不佔 requestAnimationFrame（否則瀏覽器每 1/60 秒都要醒來）
+  const busy = () => tasks.size > 2 || !!canvas.closest('[inert]');                       // 發牌、橫幅、彈窗時把時間讓出來
+  const next = () => { timer = setTimeout(() => { if (busy()) { last = performance.now(); return next(); } late = performance.now(); raf = requestAnimationFrame(loop); }, busy() ? 200 : 1000 / (quality > 1 ? FPS[venueId] || 20 : 15) - 8); };
   const loop = now => {
+    raf = timer = 0;
     if (!on) return;
     if (!canvas.isConnected) return stop();
-    raf = requestAnimationFrame(loop);
-    if (now - last < 30) return;
-    const dt = min(.06, (now - last) / 1000); last = now;
+    if (performance.now() - touched > REST) return;                                   // 沒人在看：停在這一格，碰一下就繼續
+    const wait = performance.now() - late; seen = seen * .9 + min(wait, 200) * .1;
+    if (auto && seen > 60 && T > 2) { seen = T = 0; quality--; lite(); if (!quality) return; }
+    const dt = clamp((now - last) / 1000, 0, .1); last = now;
     if (d.w) draw(dt);
+    next();
   };
-  const play = () => { cancelAnimationFrame(raf); if (on && !document.hidden && !calm()) { last = performance.now(); raf = requestAnimationFrame(loop); } };
+  const play = () => { halt(); if (on && quality && !document.hidden && !calm()) { touched = last = performance.now(); next(); } };
+  const nudge = () => { const was = touched; touched = performance.now(); if (on && !timer && !raf && touched - was > REST) play(); };
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null;
-  const stop = () => { if (!on) return; on = false; cancelAnimationFrame(raf); ro?.disconnect(); if (scenes.get(canvas)?.stop === stop) scenes.delete(canvas); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); };
+  const stop = () => { if (!on) return; on = false; halt(); ro?.disconnect(); removeEventListener('pointerdown', nudge, true); removeEventListener('keydown', nudge, true); if (scenes.get(canvas)?.stop === stop) scenes.delete(canvas); canvas.width = canvas.height = 1; };
   scenes.set(canvas, { stop, play });
+  addEventListener('pointerdown', nudge, { capture: true, passive: true }); addEventListener('keydown', nudge, true);
   ro?.observe(canvas); size(); play();
   return ret(stop);
 }
@@ -796,4 +812,4 @@ addEventListener('pagehide', () => { skip(); clearParts(); });
 addEventListener('resize', () => { if (looping) sizeCanvas(); });
 mq.addEventListener?.('change', () => { for (const s of scenes.values()) s.play(); });
 
-export default { dealCard, flip, chipsTo, potTo, muck, shake, burst, confetti, banner, countUp, combo, speech, starReveal, ambient, countRing, speed, skip, reduced, active };
+export default { dealCard, flip, chipsTo, potTo, muck, shake, burst, confetti, banner, countUp, combo, speech, starReveal, ambient, countRing, speed, skip, reduced, active, setQuality };

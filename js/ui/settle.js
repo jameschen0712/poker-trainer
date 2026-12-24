@@ -2,7 +2,7 @@
 import * as G from '../game.js';
 import * as fx from '../fx.js';
 import { STORY, LINES, TITLES } from '../content.js';
-import { scene, tableSkin } from '../art/scenes.js';
+import { backdrop, tableSkin } from '../art/scenes.js';
 import { portrait } from '../art/characters.js';
 import { cardFace, cardBack, BACKS, SKINS } from '../art/cards.js';
 import { parse } from '../cards.js';
@@ -17,7 +17,7 @@ const GRADE = [[92, '神來一筆'], [84, '打得漂亮'], [75, '很穩'], [65, 
 /** 從結算點進重打後回來的畫面：同一份結算，不重播演出 */
 export function mount(root, ctx, { match: m, result: r }) {
   let off = false; const v = venueOf(m.venue); ctx.music(v.music);
-  root.innerHTML = `<div class="a-bg">${scene(v.id)}</div>`;
+  root.innerHTML = `<div class="a-bg">${backdrop('scene', v.id)}</div>`;
   show(m, r, ctx, { still: r.seen }).then(c => { if (off) return; if (c === 'retry' || c === 'boss') ctx.go('play', { mode: c === 'boss' ? 'boss' : m.kind, venue: m.venue }); else ctx.go('map', c === 'next' ? { focus: true } : {}); });
   return () => { off = true; };
 }
@@ -27,7 +27,7 @@ export async function show(m, r, ctx, o = {}) {
   const up = r.up && !r.raised, xp1 = (r.xp1 ??= save.xp), L1 = G.level(r.raised ? save.xp : xp1), L0 = r.raised ? L1 : G.level(Math.max(0, xp1 - r.bonus)), thin = r.enough === false, canBoss = !boss && s.stars >= 2 && !s.boss;
   const errs = m.errs.map(e => { const h = ctx.hands.find(x => x.id === e.id), q = h?.rev[e.j]; return q && { h, q, n: m.ids.indexOf(e.id) + 1 }; }).filter(Boolean).sort((x, y) => (x.q.g === 'bad' ? 0 : 1) - (y.q.g === 'bad' ? 0 : 1) || x.n - y.n);
   const row = (k, val, cls = '') => `<div class="a-stat ${cls}"><small>${k}</small>${val}</div>`;
-  const n = el(`<div class="a-settle ${boss ? 'boss' : ''} ${o.still ? 'still' : ''}" role="dialog" aria-modal="true" aria-label="結算" tabindex="-1" style="--acc:${v.accent}"><div class="a-bg">${scene(v.id)}</div><div class="a-sshade"></div><div class="a-sscroll"><div class="a-scol">
+  const n = el(`<div class="a-settle ${boss ? 'boss' : ''} ${o.still ? 'still' : ''}" role="dialog" aria-modal="true" aria-label="結算" tabindex="-1" style="--acc:${v.accent}"><div class="a-bg">${backdrop('scene', v.id)}</div><div class="a-sshade"></div><div class="a-sscroll"><div class="a-scol">
     ${boss ? `<div class="a-sboss">${r.win ? portrait(v.boss, 'shock') : portrait(v.boss, 'happy')}<p>${esc(pick(LINES[v.boss][r.win ? 'bossLose' : 'bossWin']))}</p></div>` : ''}
     <div class="panel a-spanel"><header><small>${v.subtitle}・${v.name}</small><h2>${boss ? (r.win ? `贏了${b.name}！` : `${b.name}守住了`) : m.stacks[0] <= 0 ? '籌碼用完了' : '打完收工'}</h2></header>
     ${boss ? '' : `<div class="a-bigstars" role="img" aria-label="${r.stars} 顆星">${[0, 1, 2].map(i => `<span>${icon('starEmpty')}${r.parts[i] ? `<i>${icon('star')}</i>` : ''}<em class="${r.parts[i] ? 'on' : ''}">${['打完全場', thin ? '進場太少' : `決策分 ${r.target}`, '贏到籌碼'][i]}</em></span>`).join('')}</div>`}

@@ -1,6 +1,6 @@
 // 牌桌畫面：只負責「把一個快照 D 畫出來」和版面計算，不知道規則、也不改牌局。
 // D = { board:[牌], n:已翻開張數, pot, bet[], stack[], folded[], allin[], toAct, button, up[](牌面朝上), said[], win[], eq[], hot:Set(亮起的牌), dealt }
-import { scene, tableSkin } from '../art/scenes.js';
+import { backdrop, glimmer, tableSkin } from '../art/scenes.js';
 import { portrait } from '../art/characters.js';
 import { cardFace, cardBack, chipStack, icon } from '../art/cards.js';
 import { STYLES } from '../range.js';
@@ -53,7 +53,7 @@ export function makeFlow(onError) {
 
 export function createView(root, { venue = 'alley', skin = 'alley', back = 'wave' }) {
   root.innerHTML = `<div class="t-root" data-venue="${esc(venue)}">
-  <div class="t-scene">${scene(venue)}</div><canvas class="t-amb" aria-hidden="true"></canvas><div class="t-shade"></div>
+  <div class="t-scene">${backdrop('scene', venue)}</div><canvas class="t-amb" aria-hidden="true"></canvas><div class="t-shade"></div>
   <div class="t-grid" data-fx-shake>
     <header class="t-top"><button class="t-ico" data-do="leave" aria-label="離開牌桌">${icon('back')}</button>
       <div class="t-where"><b class="t-title"></b><span class="t-count"></span></div>
@@ -223,14 +223,14 @@ export function createView(root, { venue = 'alley', skin = 'alley', back = 'wave
   v.portrait = (id, m) => { const key = 'p' + id + m; if (!cache.has(key)) cache.set(key, portrait(id, m)); return cache.get(key); };
 
   // ── 小動作：偶爾眨眼、招牌閃一下。每次只重畫一小塊 ──
-  const lights = [...el.querySelectorAll('.t-scene .neon,.t-scene .lamp')], idle = setInterval(() => {
-    if (document.hidden || fx.reduced()) return; const s = seats[1 + Math.floor(Math.random() * (n - 1))]?.querySelector?.('.t-av'), l = Math.random() < .3 && lights[Math.floor(Math.random() * lights.length)];
-    s?.classList.add('blink'); if (l) l.classList.add('off'); setTimeout(() => { s?.classList.remove('blink'); if (l) l.classList.remove('off'); }, 130);
-  }, 900);
+  const calm = () => fx.reduced() || document.documentElement.dataset.lite, idle = setInterval(() => {
+    if (document.hidden || calm() || el.closest('[inert]')) return; const s = seats[1 + Math.floor(Math.random() * (n - 1))]?.querySelector?.('.t-av');
+    s?.classList.add('blink'); setTimeout(() => s?.classList.remove('blink'), 130);
+  }, 1500), dim = glimmer($('.t-scene'), 'scene', venue, () => !calm());
   const ro = new ResizeObserver(() => { try { layout(); } catch (e) { console.error(e); } });
   ro.observe(el); ro.observe(table);
   const amb = fx.ambient(venue, $('.t-amb'));
-  v.destroy = () => { clearInterval(idle); ro.disconnect(); amb.stop(); cache.clear(); root.innerHTML = ''; };
+  v.destroy = () => { clearInterval(idle); dim(); ro.disconnect(); amb.stop(); cache.clear(); root.innerHTML = ''; };
   layout();
   return v;
 }

@@ -4,13 +4,14 @@
 --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
 --font:"Noto Sans TC","PingFang TC","Heiti TC","Microsoft JhengHei",system-ui,-apple-system,sans-serif;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
-html,body{height:100%;margin:0;overflow:hidden;background:var(--night);overscroll-behavior:none}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--night);overscroll-behavior:none;-webkit-touch-callout:none}
+#app,#layers{touch-action:manipulation}.a-s-play,.a-s-tutorial,.a-s-title{touch-action:none}:is(.a-s-play,.a-s-tutorial) :is(.t-rev,.t-sidebody,.t-ranks,.t-ranks *){touch-action:pan-y}img{-webkit-user-drag:none}
 body{color:var(--cream);font:16px/1.55 var(--font);font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;user-select:none;-webkit-user-select:none}
 h1,h2,h3,p{margin:0}button,select,input{font:inherit;color:inherit}button{cursor:pointer;touch-action:manipulation}
 svg{display:block}.icon{width:1.4em;height:1.4em;flex:none}
 :focus{outline:none}:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
 #app,.a-screen{position:fixed;inset:0}
-.a-screen{overflow:hidden auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.a-screen{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
 .a-s-play,.a-s-tutorial,.a-s-title{overflow:hidden}
 
 /* ---------- 按鈕：有厚度，按下會沉 ---------- */

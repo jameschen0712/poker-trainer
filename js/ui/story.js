@@ -1,5 +1,5 @@
 // 劇情對話：打字機效果，點一下補完、再點下一句，右上可跳過。播完或跳過都會 resolve
-import { scene } from '../art/scenes.js';
+import { backdrop } from '../art/scenes.js';
 import { portrait } from '../art/characters.js';
 import { CHARS } from '../content.js';
 import { icon } from '../art/cards.js';
@@ -7,7 +7,7 @@ import { icon } from '../art/cards.js';
 export function play(lines, ctx, { venue = 'alley' } = {}) {
   if (!lines?.length) return Promise.resolve();
   return new Promise(done => {
-    const n = ctx.el(`<div class="a-story" role="dialog" aria-modal="true" aria-label="劇情" tabindex="-1"><div class="a-bg">${scene(venue)}</div><div class="a-sshade"></div><div class="a-cast"><div class="a-actor l"></div><div class="a-actor r"></div></div>
+    const n = ctx.el(`<div class="a-story" role="dialog" aria-modal="true" aria-label="劇情" tabindex="-1"><div class="a-bg">${backdrop('scene', venue)}</div><div class="a-sshade"></div><div class="a-cast"><div class="a-actor l"></div><div class="a-actor r"></div></div>
       <button class="btn ghost small a-skip" data-sfx="close">跳過${icon('next')}</button><button class="a-box" data-sfx=""><span class="a-who"></span><span class="a-text" aria-hidden="true"></span><span class="a-sr" aria-live="polite"></span><i class="a-more">${icon('play')}</i></button></div>`);
     const box = n.querySelector('.a-box'), who = n.querySelector('.a-who'), text = n.querySelector('.a-text'), sr = n.querySelector('.a-sr'), side = { l: n.querySelector('.l'), r: n.querySelector('.r') };
     let k = -1, timer = 0, typing = false, next = 'l', chars = [], shown = 0; const on = { l: null, r: null };

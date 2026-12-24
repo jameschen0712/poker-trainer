@@ -103,24 +103,19 @@
 @keyframes fx-glow2{from{opacity:.35;transform:scale(.98)}to{opacity:1;transform:scale(1.05)}}
 
 /* 場景與角色 SVG 內的可動部位 */
-svg .lamp{animation:fx-lamp 5.3s linear infinite}
-svg .neon{animation:fx-neon 6.7s linear infinite}
-svg .neon:nth-of-type(2n){animation-duration:9.1s;animation-delay:-3s}
-svg .drift{animation:fx-drift 17s ease-in-out infinite alternate}
+/* 背景已改成 <img class="sc">（art/scenes.js 的 backdrop），招牌閃爍由 .lights 那一層做；SVG 裡不要再放無限動畫，Safari 會每格重畫 */
+.sc{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-touch-callout:none;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
+.a-bg,.t-scene{transform:translateZ(0)}.sc.lights{opacity:0;will-change:opacity}
 svg .eyes{transform-box:fill-box;transform-origin:50% 55%;animation:fx-blink 4.7s linear calc(var(--phase,0)*-1s) infinite}
-svg .body{transform-box:fill-box;transform-origin:50% 100%;animation:fx-breath 3.4s ease-in-out calc(var(--phase,0)*-1s) infinite alternate}
-@keyframes fx-lamp{0%,100%{opacity:1}42%{opacity:.93}44%{opacity:.78}46%{opacity:.98}71%{opacity:.9}73%{opacity:1}}
-@keyframes fx-neon{0%,61%,65%,68%,100%{opacity:1}63%{opacity:.35}66.5%{opacity:.55}}
-@keyframes fx-drift{from{transform:translateX(-10px)}to{transform:translateX(14px)}}
+[data-lite] :is(svg .eyes,.a-life,.a-lights i){animation:none}
 @keyframes fx-blink{0%,94%,100%{transform:scaleY(1)}96%,97.5%{transform:scaleY(.06)}}
-@keyframes fx-breath{from{transform:scale(1)}to{transform:scale(1.006,1.018)}}
 /* 祖先加 .still 可整區暫停（省電、看牌譜時） */
 .still svg *{animation-play-state:paused!important}
 
 @media (prefers-reduced-motion:reduce){
 .pop-in,.slide-up{animation:fx-fade .15s linear}
 .press,.press:active:not(:disabled){transition:none;transform:none}
-.turn-ring::before,.turn-ring::after,.allin-pulse,.allin-pulse::after,svg .lamp,svg .neon,svg .drift,svg .eyes,svg .body{animation:none}
+.turn-ring::before,.turn-ring::after,.allin-pulse,.allin-pulse::after,svg .eyes{animation:none}
 .turn-ring::before{display:none}
 }
 @keyframes fx-fade{from{opacity:0}}
