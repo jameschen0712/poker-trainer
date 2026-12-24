@@ -1,49 +1,142 @@
 // 電腦對手：只看得到自己的底牌、公牌和公開動作
 import { rnd } from './cards.js';
-import { legal, boardOf, potOf, alive } from './engine.js';
-import { STYLES, preflopSpot, styled, pctOf, rangesFor, uniform, equity, strengthOf } from './range.js';
-export const LEVELS = { easy: { name: '新手', noise: .11, pn: .30 }, mid: { name: '中階', noise: .085, pn: .22 }, hard: { name: '高手', noise: .015, pn: .04 } };
+import { legal, boardOf, potOf, effPot, alive, posOf } from './engine.js';
+import { profile, heroStyle, MODEL0, preflopSpot, styled, pctOf, rangesFor, uniform, equity, strengthOf, evTable } from './range.js';
+export const LEVELS = { easy: { name: '新手', noise: .11, pn: .30 }, mid: { name: '中階', noise: .13, pn: .36 }, hard: { name: '高手', noise: .012, pn: .03 } };
 const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
-const R = x => Math.round(x / 10) * 10;
+const R = x => Math.round(x / 10) * 10, lim = (x, a, b) => Math.max(a, Math.min(b, x));
 
 export function raiseTo(L, to) {
   to = Math.max(L.minTo, Math.min(L.maxTo, R(to)));
   return { t: 'raise', to: to > L.maxTo * .7 ? L.maxTo : to };
 }
-export function decide(s, who, iters = 260) {
-  const i = s.toAct, L = legal(s), me = who(i), st = STYLES[me.style], lv = LEVELS[me.level], pot = potOf(s);
+// 翻牌前加注尺寸；短碼或底池已經很大就直接全下
+export function preflopRaise(s, L, sp, open = 250) {
+  if (sp.shove || sp.raises >= 3 || sp.commit > .35) return raiseTo(L, L.maxTo);
+  const oop = sp.hu ? sp.pos === 'BB' : sp.pos === 'SB' || sp.pos === 'BB';
+  if (sp.short) open = 210;
+  const to = sp.raises === 0 ? open + 100 * sp.limpers + (oop && (!sp.hu || sp.limpers) ? 50 : 0) : s.curBet * (sp.raises === 1 ? (oop ? 3.8 : 3) : 2.3);
+  return raiseTo(L, to > L.maxTo * .4 && sp.raises > 1 ? L.maxTo : to);
+}
+// 翻牌前只算已經主動進池的人，還沒行動的不要當成隨機牌來拉低勝率
+export function entered(s, rg) {
+  if (s.street) return rg;
+  const v = rg.filter(r => s.actions.some(a => a.i === r.i && (a.t === 'raise' || a.t === 'call'))); return v.length ? v : rg;
+}
+// 面對全下：之後不會再有下注，直接用勝率比賠率
+export const facingAllin = (s, L) => L.toCall > 0 && (L.toCall >= s.P[s.toAct].stack || !s.P.some((p, j) => j !== s.toAct && !p.folded && !p.allin));
+const inPos = (s, i) => !s.P.some((p, j) => j !== i && !p.folded && !p.allin && (j - s.button - 1 + 2 * s.n) % s.n > (i - s.button - 1 + 2 * s.n) % s.n);
+export { inPos };
+
+// model：玩家（座位 model.seat，預設 0）的習慣，由 coach.heroModel 產生；只有高手會用
+export function decide(s, who, iters = 260, model = null) {
+  const i = s.toAct, L = legal(s), me = who(i), lv = LEVELS[me.level], seat = model ? model.seat ?? 0 : -1;
+  if (me.level !== 'hard' || seat === i) model = null;
+  const hs = model && heroStyle(model);
+  // 新手與中階把每個人都當成普通玩家；高手會看風格與等級
+  const read = j => hs && j === seat ? hs : me.level === 'hard' ? who(j) : 'tag';
+  const x = { s, i, L, me, st: profile(me.style), lv, read, model, seat, iters, pot: effPot(s, i) };
+  return s.street ? me.level === 'hard' ? postHard(x) : me.level === 'mid' ? postMid(x) : postEasy(x) : preflop(x);
+}
+function preflop({ s, i, L, me, st, lv, read, model, seat, iters, pot }) {
   const passive = L.canCheck ? { t: 'check' } : { t: 'fold' }, go = L.canCheck ? { t: 'check' } : { t: 'call' };
-  if (s.street === 0) {
-    const sp = styled(preflopSpot(s, i, s.actions, L.toCall, s.curBet, s.P[i].stack), st);
-    const p = pctOf(s.holes[i]) * (1 + gauss() * lv.pn * 1.6);
-    if (me.level === 'easy') sp.c *= 1.35;
-    if (p < sp.r && L.canRaise) {
-      if (sp.raises >= 3 || sp.commit > .35) return raiseTo(L, L.maxTo);
-      const ip = !['SB', 'BB'].includes(sp.pos);
-      const to = sp.raises === 0 ? (me.level === 'easy' ? 300 : 250) + 100 * sp.limpers + (sp.pos === 'SB' ? 50 : 0) : sp.raises === 1 ? s.curBet * (ip ? 3 : 3.8) : s.curBet * 2.3;
-      return raiseTo(L, to);
-    }
-    return p < sp.c ? go : passive;
+  const sp = styled(preflopSpot(s, i, s.actions, L.toCall, s.curBet, s.P[i].stack), st), easy = me.level === 'easy', hard = me.level === 'hard';
+  const base = pctOf(s.holes[i]);
+  if (facingAllin(s, L)) {
+    const rg = entered(s, rangesFor(s, i, read)), eq = equity(s.holes[i], [], rg, iters) + gauss() * lv.noise * .7;
+    const behind = s.P.filter((p, j) => j !== i && !p.folded && !p.allin && !p.acted).length;
+    return eq > L.toCall / (pot + L.toCall) + (easy ? -.05 : 0) + st.adj * .4 + behind * .015 ? { t: 'call' } : { t: 'fold' };
   }
-  const board = boardOf(s), opp = alive(s).length - 1, fair = 1 / (opp + 1);
-  const rg = me.level === 'easy' ? uniform(s, i, board) : rangesFor(s, i, j => who(j).style);
-  const eq = equity(s.holes[i], board, rg, iters) + gauss() * lv.noise, { draw } = strengthOf(s.holes[i], board);
-  const u = rnd(), P = s.P[i];
+  let p = base * (1 + gauss() * lv.pn * 1.6);
+  if (easy) { // 新手：看牌面漂亮就想玩，不太管位置，常常只跟不加
+    if (sp.kind === 'open' && !sp.hu) { const flat = .27 * st.lo; sp.r = (sp.r + flat) / 2 * .8; sp.c = Math.max(sp.c, sp.r * 1.7); } else if (sp.kind === 'open') sp.c = Math.min(.95, sp.r * 1.1);
+    sp.c = Math.min(1, sp.c * 1.3); if (base < sp.r && base > .05 && !sp.shove && rnd() < .25) return go;
+  } else if (hard && !sp.shove) {
+    if (sp.raises === 1) { // 對手開池越緊我越收，越鬆我越放
+      const f = lim(Math.pow(profile(read(sp.opener)).lo / .95, .5), .7, 1.3); sp.c *= f; sp.r *= f;
+    }
+    if (model && !s.P[seat].folded) {
+      const m = { ...MODEL0, ...model }, live = s.P.filter((q, j) => j !== i && !q.folded).length;
+      if (sp.kind === 'open' && live <= 2) { sp.r = Math.min(.97, sp.r * lim(1 + (m.foldToOpen - 1) * .9, .8, 1.6)); sp.c = Math.max(sp.r, sp.c); }
+      if (sp.kind === 'vsopen' && sp.opener === seat) {
+        const k = lim((m.foldTo3bet - MODEL0.foldTo3bet) * 2, -.6, 1); sp.r *= 1 + k;
+        // 多出來的再加注用邊緣牌：跟注嫌弱、但他棄牌就賺
+        if (k > .1 && base > sp.c * .85 && base < sp.c * 1.25 && rnd() < k * .5) return preflopRaise(s, L, sp);
+        sp.c = Math.max(sp.c, sp.r);
+      }
+    }
+  }
+  if (p < sp.r && L.canRaise) {
+    // 新手的尺寸會洩底：越強加越大；高手對愛跟的玩家加大一點
+    const open = easy ? (base < .04 ? 500 : base < .10 ? 350 : 300) : model && model.foldToOpen < .85 && live2(s, i, seat) ? 300 : 250;
+    const a = preflopRaise(s, L, sp, open); if (easy && sp.raises === 1 && !sp.shove && base > .03) return raiseTo(L, s.curBet * 2.3); return a;
+  }
+  return p < sp.c ? go : passive;
+}
+const live2 = (s, i, seat) => !s.P[seat].folded && s.P.filter((q, j) => j !== i && !q.folded).length <= 2;
+
+// 新手：不管對手範圍、捨不得棄牌、牌越好下越大、幾乎不詐唬
+function postEasy({ s, i, L, st, lv, iters, pot }) {
+  const board = boardOf(s), opp = alive(s).length - 1, fair = 1 / (opp + 1), P = s.P[i], h = s.holes[i];
+  const eq = equity(h, board, uniform(s, i, board), Math.min(iters, 160)) + gauss() * lv.noise, { draw } = strengthOf(h, board), u = rnd();
   if (L.canCheck) {
     if (!L.canRaise) return { t: 'check' };
-    const vb = fair + .10 + (me.level === 'easy' ? .05 : 0);
-    const init = s.lastAggr === i;
-    let bet = eq > vb && u < st.val, bl = false;
-    if (!bet && eq < vb) { bl = u < st.bluff * (init ? 1.5 : .6) * (opp === 1 ? 1 : opp === 2 ? .35 : .12) * (draw > .15 ? 1.5 : s.street === 3 && eq > .3 ? .2 : .85); }
-    if (!bet && !bl) return { t: 'check' };
-    let f = me.level === 'easy' ? (eq > .8 ? .9 : .4) : [.33, .5, .67, .75][Math.min(3, Math.floor(rnd() * 3) + (s.street > 1 ? 1 : 0))];
-    return raiseTo(L, P.bet + pot * f);
+    if (eq > fair + .20 && u < st.val) return raiseTo(L, P.bet + pot * (eq > .88 ? 1 : eq > .78 ? .7 : .33));
+    if (u < st.bluff * .35 && opp < 3) return raiseTo(L, P.bet + pot * .3);
+    return { t: 'check' };
+  }
+  const odds = L.toCall / (pot + L.toCall);
+  if (L.canRaise && eq > .90 && u < st.raise + .1) return raiseTo(L, s.curBet * 3);
+  // 有對子、有聽牌就想看下去；只有很大的注才會怕
+  const need = fair * .55 + odds * .55 + st.adj * .6 - (s.street < 3 ? draw * .35 : 0);
+  return eq > need ? { t: 'call' } : { t: 'fold' };
+}
+// 中階：懂賠率也會估範圍，但把每個人當成一樣，下注照公式走，詐唬不挑對象
+function postMid({ s, i, L, st, lv, read, iters, pot }) {
+  const board = boardOf(s), opp = alive(s).length - 1, fair = 1 / (opp + 1), P = s.P[i], h = s.holes[i];
+  const eq = equity(h, board, rangesFor(s, i, read), iters) + gauss() * lv.noise, { draw } = strengthOf(h, board), u = rnd(), last = s.street === 3;
+  if (L.canCheck) {
+    if (!L.canRaise) return { t: 'check' };
+    const init = s.lastAggr === i && s.street === 1; // 翻牌習慣性持續下注，之後就常收手
+    let bet = eq > fair + (last ? .24 : .15) && u < st.val, bl = false;
+    if (!bet) bl = u < st.bluff * (init ? 1.4 : .5) * (opp === 1 ? 1 : opp === 2 ? .45 : .2) * (draw > .15 ? 1.4 : .8);
+    return bet || bl ? raiseTo(L, P.bet + pot * (s.street === 1 ? .5 : .66)) : { t: 'check' };
   }
   const odds = L.toCall / (pot + L.toCall), big = L.toCall / P.stack;
   if (L.canRaise) {
-    if (eq > fair + (big > .4 ? .28 : .33) && u < st.raise) return raiseTo(L, big > .35 ? L.maxTo : s.curBet * (2.7 + rnd() * .5) + (pot - s.curBet) * .15);
-    if (opp === 1 && draw > .15 && s.street < 3 && big < .25 && u < st.bluff * .45) return raiseTo(L, s.curBet * 3);
+    if (eq > fair + .33 && u < st.raise) return raiseTo(L, big > .35 ? L.maxTo : s.curBet * 3);
+    if (opp === 1 && draw > .15 && s.street < 3 && big < .25 && u < st.bluff * .4) return raiseTo(L, s.curBet * 3);
   }
-  const need = odds + st.adj + (s.street < 3 ? .01 - draw * .22 : 0);
-  return eq > need ? { t: 'call' } : { t: 'fold' };
+  // 河牌好奇心重，常常多付一次錢「看一眼」
+  return eq > odds + st.adj + (last ? -.05 : .02) + (s.street < 3 ? -draw * .15 : 0) ? { t: 'call' } : { t: 'fold' };
+}
+// 高手：把每種選擇的長期輸贏都算一遍，再依自己的個性微調
+const BIAS = { tag: [0, 0], lag: [.045, .02], station: [-.05, .08], nit: [-.03, -.04] }; // [主動下注, 跟注]
+export function options(s, i, L, read, iters, sizesTo = null) {
+  const board = boardOf(s), pot = effPot(s, i), P = s.P[i], h = s.holes[i], rg = rangesFor(s, i, read), ip = inPos(s, i), last = s.street === 3, { draw } = strengthOf(h, board);
+  const tos = sizesTo || (!L.canRaise ? [] : L.toCall ? [s.curBet * 2.8 + (pot - s.curBet) * .12, L.maxTo] : (last ? [.33, .66, 1, 1.4] : [.33, .66, 1]).map(f => P.bet + pot * f).concat(L.maxTo - P.bet < pot * 1.6 ? L.maxTo : []));
+  const seen = new Set(), sizes = [];
+  for (const t of tos) {
+    const to = sizesTo ? t : raiseTo(L, t).to; if (seen.has(to)) continue; seen.add(to);
+    if (L.toCall && !sizesTo && to === L.maxTo && to - P.bet > pot * 2.2) continue;
+    const add = to - P.bet, need = rg.map(r => { const q = s.P[r.i]; return q.allin ? 0 : Math.min(to - q.bet, q.stack); });
+    sizes.push({ to, add, need, frac: (to - s.curBet) / (pot + L.toCall), raised: L.toCall > 0 });
+  }
+  const T = evTable(h, board, rg, rg.map(r => profile(read(r.i))), pot, L.toCall, sizes, iters), opp = rg.length;
+  const allin = L.toCall >= P.stack || (L.toCall > 0 && !s.P.some((p, j) => j !== i && !p.folded && !p.allin));
+  // 還有後續街時，沒位置比較難把勝率兌現；聽牌中了還能再收一點
+  const real = last || allin ? T.eq : L.toCall ? T.eq * (ip ? .97 : .92) + draw * .10 : T.eq * (ip ? .97 : .93) + draw * .04;
+  const pass = L.toCall ? real * (pot + L.toCall) - L.toCall : real * pot;
+  if (!last) for (const b of T.bets) if (b.add < P.stack) b.ev += (1 - b.fold) * (draw * .12 + (b.eqc - .5) * (ip ? .22 : .12)) * pot;
+  return { eq: T.eq, draw, opp, ip, last, pot, pass, bets: T.bets, fair: 1 / (opp + 1), rg };
+}
+function postHard({ s, i, L, me, st, lv, read, iters, pot }) {
+  const o = options(s, i, L, read, Math.round(iters * 1.5)), [ba, bc] = BIAS[me.style], g = () => gauss() * lv.noise * 2 * pot;
+  let best = L.canCheck ? { t: 'check' } : { t: 'call' }, v = o.pass + (L.canCheck ? 0 : bc * pot * .5) + g();
+  if (!L.canCheck && v < 0) { best = { t: 'fold' }; v = 0; }
+  for (const b of o.bets) {
+    const w = b.ev + ba * pot + (o.eq < o.fair ? ba * pot * .5 : 0) + g() - (L.toCall ? .05 * pot : 0);
+    if (w > v) { v = w; best = { t: 'raise', to: b.to }; }
+  }
+  return best;
 }
