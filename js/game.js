@@ -2,11 +2,11 @@
 export const VERSION = 1, ORDER_V = ['alley', 'rooftop', 'harbor', 'theater', 'cloud'];
 export const PTS = { good: 100, ok: 85, minor: 45, bad: 0 };
 export const xpFor = lv => 120 + (lv - 1) * 60;                    // 升到下一級所需
-export const fresh = () => ({ v: VERSION, xp: 0, seen: {}, venues: {}, back: null, skin: null, best: { combo: 0 }, stats: {}, ach: {}, drills: {}, match: null, updated: 0 });
+export const fresh = () => ({ v: VERSION, xp: 0, seen: {}, venues: {}, back: null, skin: null, best: { combo: 0 }, stats: {}, ach: {}, drills: {}, fixed: {}, match: null, updated: 0 });
 export function normalize(p) {
   const f = fresh(); if (!p || typeof p !== 'object') return f;
   for (const k of Object.keys(f)) if (p[k] !== undefined && (f[k] === null || typeof p[k] === typeof f[k])) f[k] = p[k];
-  f.xp = Math.max(0, +f.xp || 0); for (const k of ['seen', 'venues', 'best', 'stats', 'ach', 'drills']) if (!f[k] || Array.isArray(f[k])) f[k] = fresh()[k];
+  f.xp = Math.max(0, +f.xp || 0); for (const k of ['seen', 'venues', 'best', 'stats', 'ach', 'drills', 'fixed']) if (!f[k] || Array.isArray(f[k])) f[k] = fresh()[k];
   return f;
 }
 export function level(xp) { let lv = 1, r = xp; while (lv < 99 && r >= xpFor(lv)) r -= xpFor(lv++); return { lv, into: r, need: xpFor(lv) }; }
@@ -30,27 +30,37 @@ export function addXp(p, n) { const a = level(p.xp).lv; p.xp += n; const b = lev
 
 // 一場牌：kind 'match'（6 人）或 'boss'（單挑）。stacks 以籌碼計（100=1BB），0 號是玩家
 export function startMatch(kind, venueId, players, hands, button = 0) {
-  return { kind, venue: venueId, players, hands, played: 0, button, stacks: players.map(() => 10000), start: 10000, pts: 0, dec: 0, errs: [], ids: [], xp: 0, over: false };
+  return { kind, venue: venueId, players, hands, played: 0, button, stacks: players.map(() => 10000), start: 10000, pts: 0, dec: 0, wt: 0, errs: [], ids: [], xp: 0, over: false };
 }
 export function afterHand(m, hand) {
   m.played++; m.stacks = m.stacks.map((s, i) => s + hand.netAll[i]); m.ids.push(hand.id);
-  for (const r of hand.rev) { m.pts += PTS[r.g]; m.dec++; if (r.g === 'bad' || r.g === 'minor') m.errs.push({ id: hand.id, j: hand.rev.indexOf(r), g: r.g }); }
+  for (const r of hand.rev) { const w = r.w > 0 ? r.w : 1; m.pts += PTS[r.g] * w; m.wt = (m.wt || 0) + w; m.dec++; if (r.g === 'bad' || r.g === 'minor') m.errs.push({ id: hand.id, j: hand.rev.indexOf(r), g: r.g }); }
   if (m.kind === 'match') m.stacks = m.stacks.map((s, i) => i && s < 4000 ? 10000 : s);
   m.button = (m.button + 1) % m.players.length;
   m.over = m.stacks[0] <= 0 || m.played >= m.hands || (m.kind === 'boss' && m.stacks[1] <= 0);
   return m;
 }
-export const matchScore = m => m.dec ? Math.round(m.pts / m.dec) : 100;
+export const MIN_WEIGHT = 8;                                      // 關鍵決定夠多才算數，一路棄牌拿不到決策星
+export const matchScore = m => m.dec ? Math.round(m.pts / (m.wt || m.dec)) : 100;
 export function settle(p, m, target = 80) {
-  const v = venue(p, m.venue), score = matchScore(m), net = m.stacks[0] - m.start, done = m.played >= m.hands;
+  const v = venue(p, m.venue), score = matchScore(m), net = m.stacks[0] - m.start, done = m.played >= m.hands, enough = (m.wt || m.dec) >= MIN_WEIGHT;
   let out;
   if (m.kind === 'boss') {
     const win = net > 0, first = win && !v.boss; v.bossTries++; if (win) v.boss = true;
     const x = (win ? 120 : 40) + (first ? 200 : 0); out = { win, first, score, net, bonus: x };
   } else {
-    const parts = [done, m.dec > 0 && score >= target, net > 0], stars = parts.filter(Boolean).length;
+    const parts = [done, enough && score >= target, net > 0], stars = parts.filter(Boolean).length;
     const before = v.stars; v.stars = Math.max(v.stars, stars); v.best = Math.max(v.best, score); v.plays++;
-    out = { stars, parts, score, net, target, bonus: 20 + stars * 25, bossNow: v.stars >= 2 && before < 2 };
+    out = { stars, parts, enough, score, net, target, bonus: 20 + stars * 25, bossNow: v.stars >= 2 && before < 2 };
   }
   p.venues[m.venue] = v; p.match = null; return { ...out, ...addXp(p, out.bonus) };
+}
+
+// 重打時把失誤改好，每個決定只給一次獎勵
+const RANK = { bad: 0, minor: 1, ok: 2, good: 3 };
+export function replayReward(p, handId, j, oldG, newG) {
+  const key = `${handId}:${j}`, better = RANK[newG] > RANK[oldG] && RANK[newG] >= 2; p.fixed ||= {};
+  if (!better || p.fixed[key]) return { better, xp: 0, ...addXp(p, 0) };
+  p.fixed[key] = 1; const ks = Object.keys(p.fixed); if (ks.length > 3000) delete p.fixed[ks[0]];
+  bump(p, 'fixed'); return { better, xp: 15, ...addXp(p, 15) };
 }
