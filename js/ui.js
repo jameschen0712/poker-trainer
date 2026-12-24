@@ -159,6 +159,7 @@ $('#set').addEventListener('change', async e => {
   store.saveSettings(set); draw();
 });
 function exportFile() {
+  if (window.self !== window.top) return toast('試玩版不能下載，正式網址才能匯出');
   const a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'poker-trainer', v: 1, hands: log })], { type: 'application/json' }));
   a.href = u; a.download = `poker-backup-${new Date().toLocaleDateString('sv')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   set.backup = log.length; store.saveSettings(set);
