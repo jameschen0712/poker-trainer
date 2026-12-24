@@ -2,7 +2,7 @@
 // 原則：牌局（S）永遠先同步走完規則並存檔，動畫只是把結果演出來；動畫壞掉、被跳過或逾時，都用 snap(S) 對齊真相後繼續。
 import { act, legal, potOf, effPot, posOf, rebuild } from '../engine.js';
 import { evaluate, catOf, CAT, RANKS, rnd } from '../cards.js';
-import { decide } from '../bot.js';
+import { decide, facingAllin } from '../bot.js';
 import { judge } from '../review.js';
 import { strengthOf } from '../range.js';
 import { deal, record, secure } from '../table.js';
@@ -30,7 +30,7 @@ export function snap(S, { all = false } = {}) {
     if (p.allin) return i ? '全下' : ''; const a = S.actions.findLast(x => x.i === i); return a && a.street === S.street && (i || a.t === 'check') ? sayAct(a) : '';
   });
   const win = S.done ? S.won.map((w, i) => w - S.back[i] > 0) : [];
-  return { board: S.board, holes: S.holes, n, pot: potOf(S), bet: S.P.map(p => S.done ? 0 : p.bet), stack: S.P.map(p => p.stack), folded: S.P.map(p => p.folded), allin: S.P.map(p => p.allin && !S.done),
+  return { board: S.board, holes: S.holes, n, pot: potOf(S), bet: S.P.map(p => S.done ? 0 : p.bet), stack: S.P.map(p => p.stack), folded: S.P.map(p => p.folded), allin: S.P.map((p, i) => !S.done && (p.allin || S.actions.some(a => a.i === i && a.allin && a.t === 'raise'))),
     toAct: S.toAct, button: S.button, up: S.P.map((p, i) => i === 0 || (S.done && ((S.showdown && !p.folded) || all))), said, tone: S.P.map((p, i) => win[i] ? 'gold' : p.folded ? 'dim' : ''), win, eq: [], dealt: true,
     hot: S.done && S.showdown ? hotCards(S, win) : null };
 }
@@ -83,7 +83,7 @@ export function createPanel(view, { onAct, onSkip, sfx, hints = () => true }) {
   function paint(slider = true) {
     if (!S || !L) return;
     const big = L.toCall >= S.P[0].stack; B.fold.disabled = L.canCheck || (only && only.t !== 'fold' && !only.any);
-    B.call.innerHTML = armed === 'call' ? '<b>再按一次</b><small>確定全下跟注</small>' : L.canCheck ? '<b>過牌</b>' : `<b>${big ? '全下跟注' : '跟注'}</b><small>${num(L.toCall)}</small>`;
+    B.call.innerHTML = armed === 'call' ? '<b>再按一次</b><small>確定跟注 ${num(L.toCall)}</small>' : L.canCheck ? '<b>過牌</b>' : `<b>${big ? '全下跟注' : '跟注'}</b><small>${num(L.toCall)}</small>`;
     B.raise.hidden = !L.canRaise; const all = val >= L.maxTo;
     B.raise.classList.toggle('allin', all); B.raise.innerHTML = armed === 'raise' ? `<b>再按一次</b><small>全下 ${num(val)}</small>` : `<b>${all ? '全下' : S.curBet ? '加注到' : '下注'}</b><small>${num(val)}</small>`;
     sizes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === val));
@@ -95,7 +95,7 @@ export function createPanel(view, { onAct, onSkip, sfx, hints = () => true }) {
     if (locked || !S || S.done || S.toAct !== 0) return false;
     const now = performance.now(); if (now - openAt < 230) return false;
     if (t === 'call' && L.canCheck) t = 'check'; if (t === 'fold' && L.canCheck) return false; if (t === 'raise' && !L.canRaise) return false;
-    const risky = !only && ((t === 'raise' && val >= L.maxTo) || (t === 'call' && L.toCall >= S.P[0].stack && L.toCall >= 1500));
+    const risky = !only && ((t === 'raise' && val >= L.maxTo) || (t === 'call' && L.toCall >= 1500 && facingAllin(S, L)));
     if (risky && armed !== t) { disarm(); armed = t; armT = setTimeout(() => { disarm(); paint(); }, 3500); B[t].classList.add('armed'); B[t].dataset.at = now; sfx('tick'); paint(); return false; }
     if (risky && now - B[t].dataset.at < 260) return false;
     locked = true; disarm(); el.classList.add('sent'); onAct(t === 'raise' ? { t, to: val } : { t }); return true;
@@ -146,7 +146,7 @@ export function createStage(view, { sfx, pace, onBig }) {
     // before：動作前的快照；S 已經走完這一步
     async act(t, before, S, rec) {
       const i = rec.i, diff = S.P[i].total - (before.total[i]), d = before, seat = view.seats[i];
-      d.toAct = -1; d.said[i] = i || rec.t === 'check' ? sayAct(rec) || '' : ''; d.tone[i] = rec.t === 'raise' ? 'hot' : rec.t === 'fold' ? 'dim' : ''; d.stack[i] -= diff; d.bet[i] += diff; d.pot += diff; d.allin[i] = S.P[i].allin || (rec.allin && !d.stack[i]);
+      d.toAct = -1; d.said[i] = i || rec.t === 'check' ? sayAct(rec) || '' : ''; d.tone[i] = rec.t === 'raise' ? 'hot' : rec.t === 'fold' ? 'dim' : ''; d.stack[i] -= diff; d.bet[i] += diff; d.pot += diff; d.allin[i] = S.P[i].allin || !!rec.allin;
       if (rec.t === 'fold') {
         sfx('fold', { pan: pan(i) }); if (i) view.mood(i, 'idle');
         if (on()) await t.guard(fx.muck(view.holeEls(i), { to: view.pot }), 420);
@@ -351,7 +351,7 @@ export function mount(root, ctx, params = {}) {
   function commit() {
     const L = live; if (!L) return ended; live = null;
     const h = record(S, players, { id: L.id, t: Date.now() }); h.netAll = S.net.slice(); h.mode = M ? M.kind : 'free'; h.venue = V.id; h.rev = [];
-    S.actions.forEach((a, k) => { if (a.i) return; try { const r = judge(rebuild(h, k), a, j => players[j].style, turbo() ? 900 : 2500); h.rev.push({ k, street: a.street, a, g: r.g, why: r.why, best: r.best, eq: r.eq && +r.eq.toFixed(3), odds: r.odds && +r.odds.toFixed(3) }); } catch (e) { console.error('[review]', e); } });
+    S.actions.forEach((a, k) => { if (a.i) return; try { const r = judge(rebuild(h, k), a, j => players[j].style, turbo() ? 900 : 2500); h.rev.push({ k, street: a.street, a, g: r.g, why: r.why, best: r.best, eq: r.eq && +r.eq.toFixed(3), odds: r.odds && +r.odds.toFixed(3), loss: r.loss == null ? undefined : Math.round(r.loss) }); } catch (e) { console.error('[review]', e); } });
     const was = combo, g = G.gradeHand(save, h.rev, combo); combo = g.combo; save.stats.comboNow = combo; h.rev.forEach(r => { sess.pts += G.PTS[r.g]; sess.dec++; }); sess.n++;
     if (g.up) pendingLv = [pendingLv ? pendingLv[0] : g.from, g.to];
     if (M && !M.ids.includes(h.id)) { M.xp += g.xp; G.afterHand(M, h); M.low = Math.min(M.low ?? 10000, M.stacks[0]); }

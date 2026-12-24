@@ -119,3 +119,4 @@
 [data-mode=port] .t-rev .n-rhead,[data-mode=land] .t-rev .n-rhead{display:none}
 .t-root .t-seat.shown{z-index:5}
 .t-seat .t-plate{padding:0 5px}.t-seat .t-name.long{font-size:11.5px;letter-spacing:-.3px}.t-seat .t-name.long+.t-pos{font-size:11px;letter-spacing:-.4px}
+.tutor.reviewing .t-end{z-index:13}

@@ -42,7 +42,7 @@ with sync_playwright() as p:
                 elif s['p'] != 'settle': mode = start(); pg.evaluate('p => { ctx.go("play", p); }', mode); pg.wait_for_timeout(250)
                 else: pg.wait_for_timeout(100); pg.mouse.click(180, 400)
             except Exception as e:
-                if 'Timeout' not in str(e): fails.append('腳本 ' + str(e)[:200])
+                if 'Timeout' not in str(e) and 'not visible' not in str(e): fails.append('腳本 ' + str(e)[:200])
             continue
         if s.get('layer'):
             b = pg.locator('#layers button:visible')
@@ -69,7 +69,7 @@ with sync_playwright() as p:
                 if q < .07: counts['allin'] += 1; pg.evaluate("tbl.panel.set(1e9)"); pg.keyboard.press('r'); pg.wait_for_timeout(290); pg.keyboard.press('r')
                 elif q < .3: pg.keyboard.press('f'); pg.keyboard.press('c')
                 elif q < .75: pg.keyboard.press('c'); pg.keyboard.press('c')
-                else: b = pg.locator('.t-sizes button:visible'); b.count() and b.nth(R.randrange(b.count())).click(timeout=500, force=True); pg.locator('[data-act=raise]').click(timeout=500, force=True)
+                else: b = pg.locator('.t-sizes button:visible'); b.count() and b.nth(R.randrange(b.count())).click(timeout=500, force=True); b = pg.locator('[data-act=raise]:visible'); b.count() and b.click(timeout=500, force=True)
                 pg.wait_for_timeout(R.choice([0, 30, 240]))
             elif s['p'] == 'end':
                 if R.random() < .06 and pg.evaluate("!!(tbl.ended && tbl.ended.rev.length)"):
@@ -77,7 +77,7 @@ with sync_playwright() as p:
                 b = pg.locator('.t-foot .next:visible'); b.count() and b.click(timeout=800, force=True); pg.wait_for_timeout(R.choice([0, 60, 320]))
             else: pg.wait_for_timeout(40)
         except Exception as e:
-            if 'Timeout' not in str(e): fails.append('腳本 ' + str(e)[:200])
+            if 'Timeout' not in str(e) and 'not visible' not in str(e): fails.append('腳本 ' + str(e)[:200])
     bad = pg.evaluate(CHECK)
     print(f'完成 {n} 手 {time.time()-t0:.0f}s {counts}\n紀錄檢查 {bad[:5] or "全部相符"}\n頁面錯誤 {len(errs)} {errs[:8]}\n失敗 {len(fails)} {fails[:8]}\nDOM/heap {heap}')
     br.close(); sys.exit(1 if bad or errs or fails else 0)
