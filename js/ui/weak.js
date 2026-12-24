@@ -5,8 +5,17 @@ import { icon } from '../art/cards.js';
 import { esc, el, num, signed, tone, pct, isErr, cards, btn, terms, closeTerm } from './learn-kit.js';
 
 const NEED = 30, frac = v => v == null || !Number.isFinite(+v) ? null : +v;
+const RECENT = 1200, MINN = 8;
 let cache = { key: '', data: null };
-const analyse = hands => { const key = hands.length + ':' + (hands[0]?.id || ''); if (cache.key !== key) cache = { key, data: coach.weakness(hands) }; return cache.data; };
+// 只細看最近 1200 手：反映現在的打法，也不會讓手機卡住；趨勢線另外用全部手牌快速統計
+export function report(hands) {
+  const key = hands.length + ':' + (hands[0]?.id || '') + ':' + (hands[0]?.t || ''); if (cache.key === key) return cache.data;
+  const use = hands.slice(0, RECENT), w = coach.weakness(use);
+  const seg = Math.max(20, Math.ceil(hands.length / 8)), n = hands.length, trend = [];
+  if (n > RECENT) { for (let a = 0; a < n; a += seg) { let b = Math.min(n, a + seg); if (n - b < seg / 2) b = n; let d = 0, e = 0; for (let i = a; i < b; i++) for (const r of hands[n - 1 - i]?.rev || []) { d++; if (isErr(r)) e++; } if (d) trend.push({ from: a + 1, to: b, errRate: e / d }); if (b === n) break; } w.trend = trend; }
+  w.used = use.length; w.ex = new Map();
+  cache = { key, data: w }; return w;
+}
 
 // 參考範圍：六人桌、100BB、偏穩健的常見打法
 const BANDS = [
@@ -28,11 +37,11 @@ const HU = { HU_BTN: '單挑莊', HU_BB: '單挑盲' };
 // 直條圖：最差的一格用琥珀色強調，其餘同色；點一下看細節
 function columns(rows, title) {
   rows = (rows || []).filter(r => r.n > 0); if (!rows.length) return '';
-  const rate = r => r.err / r.n, max = Math.max(.1, ...rows.map(rate)), enough = rows.filter(r => r.n >= 8), worst = [...enough].sort((a, b) => rate(b) - rate(a))[0];
+  const rate = r => r.err / r.n, max = Math.max(.1, ...rows.map(rate)), few = rows.filter(r => r.n < MINN), enough = rows.filter(r => r.n >= MINN), worst = [...enough].sort((a, b) => rate(b) - rate(a))[0];
   const W = 320, H = 118, step = W / rows.length, bw = Math.min(38, step * .56);
   return `<figure class="n-chart ${rows.length > 6 ? 'many' : ''}" data-rows="${esc(JSON.stringify(rows.map(r => [r.label || r.key, r.n, r.err, r.loss || 0])))}"><figcaption>${title}</figcaption>
-    <svg viewBox="0 0 ${W} ${H + 40}" role="group" aria-label="${title}"><line x1="0" x2="${W}" y1="${H}" y2="${H}" class="ax"/>${rows.map((r, i) => { const h = Math.max(3, rate(r) / max * (H - 26)), x = step * i + step / 2; return `<g class="col ${r === worst && rate(r) > 0 ? 'worst' : ''} ${r.n < 8 ? 'few' : ''}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(r.label || r.key)}：${r.n} 個決定，${r.err} 個失誤"><rect x="${step * i}" y="0" width="${step}" height="${H + 40}" fill="transparent"/><path class="b" d="M${x - bw / 2} ${H}V${H - h + 4}q0-4 4-4h${bw - 8}q4 0 4 4V${H}Z"/><text x="${x}" y="${H - h - 7}" class="v">${Math.round(rate(r) * 100)}%</text><text x="${x}" y="${H + 17}" class="k">${esc(HU[r.key] || (/^[A-Z]{2,3}$/.test(r.key) ? r.key : r.label || r.key))}</text><text x="${x}" y="${H + 33}" class="s">${r.n}${rows.length > 6 ? '' : ' 次'}</text></g>`; }).join('')}</svg>
-    <p class="n-tip">${worst && rate(worst) > 0 ? `${esc(worst.label || worst.key).replace(/([A-Za-z])$/, '$1 ')}最需要注意，每 10 次決定約有 ${(rate(worst) * 10).toFixed(1).replace('.0', '')} 次失誤。` : '點一下長條看細節。'}</p></figure>`;
+    <svg viewBox="0 0 ${W} ${H + 40}" role="group" aria-label="${title}"><line x1="0" x2="${W}" y1="${H}" y2="${H}" class="ax"/>${rows.map((r, i) => { const h = Math.max(3, rate(r) / max * (H - 26)), x = step * i + step / 2; return `<g class="col ${r === worst && rate(r) > 0 ? 'worst' : ''} ${r.n < MINN ? 'few' : ''}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(r.label || r.key)}：${r.n} 個決定，${r.err} 個失誤"><rect x="${step * i}" y="0" width="${step}" height="${H + 40}" fill="transparent"/><path class="b" d="M${x - bw / 2} ${H}V${H - h + 4}q0-4 4-4h${bw - 8}q4 0 4 4V${H}Z"/><text x="${x}" y="${H - h - 7}" class="v">${Math.round(rate(r) * 100)}%</text><text x="${x}" y="${H + 17}" class="k">${esc(HU[r.key] || (/^[A-Z]{2,3}$/.test(r.key) ? r.key : r.label || r.key))}</text><text x="${x}" y="${H + 33}" class="s">${r.n}${rows.length > 6 ? '' : ' 次'}</text></g>`; }).join('')}</svg>
+    <p class="n-tip">${worst && rate(worst) > 0 ? `${esc(worst.label || worst.key).replace(/([A-Za-z])$/, '$1 ')}最需要注意，每 10 次決定約有 ${(rate(worst) * 10).toFixed(1).replace('.0', '')} 次失誤。` : enough.length ? '點一下長條看細節。' : `次數都還太少，滿 ${MINN} 次才會排名。`}</p>${few.length && enough.length ? `<p class="n-hint n-few">${esc(few.map(r => r.label || r.key).join('、'))}還不到 ${MINN} 次，顏色較淡，不列入排名。</p>` : ''}</figure>`;
 }
 function trendHtml(tr) {
   tr = (tr || []).filter(t => frac(t.errRate) != null); if (tr.length < 2) return '';
@@ -48,12 +57,12 @@ function trendHtml(tr) {
 }
 
 export function weakView(main, ctx, { openHand }) {
-  const hands = ctx.hands || []; let off = false;
+  const hands = ctx.hands || []; let off = false, w = null;
   main.innerHTML = `<div class="n-empty"><span class="n-bigface">${portrait('prof', 'think')}</span><p>教授在翻你的牌譜…</p></div>`;
   const timer = setTimeout(() => { if (!off) draw(); }, 60);
   function draw() {
-    let w; try { w = analyse(hands); } catch { w = null; }
-    const n = w?.n ?? hands.length, rich = terms(), st = w?.style;
+    try { w = report(hands); } catch { w = null; }
+    const n = hands.length, rich = terms(), st = w?.style;
     if (!w || !hands.length) {
       main.innerHTML = `<div class="n-empty"><span class="n-bigface">${portrait('prof', 'idle')}</span><h2>${hands.length ? '這次沒看懂' : '還沒有牌可以看'}</h2><p>${hands.length ? '牌譜裡有我讀不懂的紀錄，多打幾手再回來試試。' : `打滿 ${NEED} 手，我就能看出你的習慣。想先練，也可以直接做題。`}</p><div class="n-acts">${btn('去打牌', 'data-go="play"', 'primary', 'table')}${btn('先做特訓', 'data-go="drill"', '', 'drill')}</div></div>`;
       return;
@@ -61,6 +70,7 @@ export function weakView(main, ctx, { openHand }) {
     const few = n < NEED, leaks = (w.leaks || []).slice(0, 3);
     main.innerHTML = `<section class="n-verdict"><span class="n-bigface">${portrait('prof', few ? 'think' : leaks.length ? 'idle' : 'happy')}</span><div class="n-bubble"><b>${few ? '樣本還不夠' : `你是「${esc(st?.label || '還看不出來')}」`}</b><p>${few ? `目前 ${n} 手，再打 ${NEED - n} 手就能看得比較準。下面先當參考。` : rich(st?.desc || '')}</p></div></section>
       ${few ? `<div class="n-need"><i class="n-prog"><u style="transform:scaleX(${n / NEED})"></u></i><div class="n-acts">${btn(`再打 ${NEED - n} 手`, 'data-go="play"', 'primary small', 'table')}${btn('先做特訓', 'data-go="drill"', 'small', 'drill')}</div></div>` : ''}
+      ${hands.length > RECENT ? `<p class="n-hint">以下看的是最近 ${RECENT} 手，最能代表你現在的打法。進步曲線看全部 ${hands.length.toLocaleString('en-US')} 手。</p>` : ''}
       <h2 class="n-h">${leaks.length ? (leaks.length > 1 ? `先補這 ${leaks.length} 個洞` : '先補這個洞') : '漏洞'}</h2>
       ${leaks.map((l, i) => leakHtml(l, i, rich)).join('') || `<p class="n-okline">${icon('check')}${few ? '還沒看到重複出現的漏洞。' : '找不到明顯的漏洞，很穩。可以去打更強的對手。'}</p>`}
       ${few ? '' : `<h2 class="n-h">你的打法</h2><section class="n-box n-bands">${styleHtml(st, rich) || '<p class="n-hint">資料還不夠。</p>'}<p class="n-hint">淺色區塊是六人桌的常見範圍，不是標準答案。</p></section>`}
@@ -72,10 +82,10 @@ export function weakView(main, ctx, { openHand }) {
     const ex = (coach.examples ? safeEx(l) : (l.examples || l.ids || l.hands || [])).slice(0, 3).map(x => hands.find(h => h === x || h.id === (x?.id ?? x))).filter(Boolean);
     return `<section class="n-leak"><span class="n-rank r${i}">${i + 1}</span><div><h3>${rich(l.title)}</h3><p>${rich(l.detail)}</p><p class="n-cnt">出現 <b>${l.count}</b> 次${frac(l.rate) != null ? `，這種情況裡約 <b>${pct(l.rate)}</b> 會犯` : ''}</p>${ex.length ? `<div class="n-ex">${ex.map(h => `<button type="button" data-hand="${esc(h.id)}" aria-label="看這手牌，${signed(h.net)}">${cards(h.holes?.[0], 'mini')}<b class="${tone(h.net)}">${signed(h.net) || '0BB'}</b></button>`).join('')}</div>` : ''}${btn('練這個', `data-leak="${i}"`, 'primary small', 'drill')}</div></section>`;
   }
-  const safeEx = l => { try { return coach.examples(hands, l) || []; } catch { return []; } };
+  const safeEx = l => { try { return w.ex.get(l.id) || (w.ex.set(l.id, coach.examples(hands.slice(0, RECENT), l) || []), w.ex.get(l.id)); } catch { return []; } };
   const tip = g => {
     const f = g.closest('figure'), p = f.querySelector('.n-tip'), i = +g.dataset.i; f.querySelectorAll('[data-i]').forEach(x => x.classList.toggle('sel', x === g));
-    if (f.dataset.rows) { const [name, n, err, loss] = JSON.parse(f.dataset.rows)[i]; p.textContent = `${name}：${n} 個決定，${err} 個失誤${loss > 0 ? `，估計少賺 ${num(loss)}BB` : ''}。${n < 8 ? '次數還少，先別下結論。' : ''}`; }
+    if (f.dataset.rows) { const [name, n, err, loss] = JSON.parse(f.dataset.rows)[i]; p.textContent = `${name}：${n} 個決定，${err} 個失誤${loss > 0 ? `，估計少賺 ${num(loss)}BB` : ''}。${n < MINN ? `還不到 ${MINN} 次，不列入排名。` : ''}`; }
     else { const [a, b, r] = JSON.parse(f.dataset.trend)[i]; p.textContent = `第 ${a}–${b} 手：失誤率 ${pct(r)}。`; }
   };
   const click = e => {

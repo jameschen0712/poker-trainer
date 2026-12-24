@@ -1,8 +1,8 @@
 // 牌譜：手牌清單、逐步回放、檢討卡、弱點報告
-import { rebuild, legal, potOf, boardOf, posOf } from '../engine.js';
+import { rebuild, legal, potOf, effPot, boardOf, posOf } from '../engine.js';
 import { evaluate, catOf, CAT } from '../cards.js';
 import { compare, actText } from '../review.js';
-import { icon, chip } from '../art/cards.js';
+import { icon, chip, cardBack } from '../art/cards.js';
 import { portrait } from '../art/characters.js';
 import { CHARS, VENUES } from '../content.js';
 import * as coach from '../coach.js';
@@ -16,7 +16,7 @@ export const venueOf = h => VENUES.find(v => v.id === h.venue) || FREE;
 const byName = Object.fromEntries(Object.values(CHARS).map(c => [c.name, c.id]));
 const cidOf = p => CHARS[p?.cid] ? p.cid : byName[p?.name];
 const revOf = h => Array.isArray(h?.rev) ? h.rev.filter(r => r && h.actions?.[r.k]) : [];
-const errsOf = h => revOf(h).filter(isErr).length;
+const errMemo = new WeakMap(), errsOf = h => { let n = errMemo.get(h); if (n === undefined) errMemo.set(h, n = revOf(h).filter(isErr).length); return n; };
 const bestText = r => r.best ? actText({ ...r.a, allin: false, ...r.best }) : '';
 
 /* ================= 檢討卡 ================= */
@@ -46,11 +46,11 @@ const cardHtml = (h, r, rich, open) => `<section class="n-rcard ${esc(r.g)} ${op
 
 function fill(box, h, r, rich, onReplay) {
   const b = box.querySelector('.n-rbody'); if (b.dataset.ok || !box.classList.contains('open')) return; b.dataset.ok = 1;
-  const s = safe(() => rebuild(h, r.k)), bd = s ? boardOf(s) : [], pot = s ? potOf(s) : r.a.pot, L = s && safe(() => legal(s));
-  b.innerHTML = `<div class="n-scene">${cards(h.holes[0], 'mine')}${bd.length ? cards(bd, 'bd') : '<span class="n-nobd">公牌還沒開</span>'}<span class="n-facts"><span>底池 <b>${num(pot)}BB</b></span>${r.a.toCall ? `<span>要付 <b>${num(r.a.toCall)}BB</b></span>` : ''}</span></div>
+  const s = safe(() => rebuild(h, r.k)), bd = s ? boardOf(s) : [], pot = s ? potOf(s) : r.a.pot, L = s && safe(() => legal(s)), win = s ? safe(() => effPot(s), pot) : pot;
+  b.innerHTML = `<div class="n-scene">${cards(h.holes[0], 'mine')}${bd.length ? cards(bd, 'bd') : '<span class="n-nobd">公牌還沒開</span>'}<span class="n-facts"><span>底池 <b>${num(pot)}BB</b></span>${r.a.toCall ? `<span>要付 <b>${num(r.a.toCall)}BB</b></span>` : ''}${pot - win >= 10 ? `<span>你最多能贏 <b>${num(win)}BB</b></span>` : ''}</span></div>
     <p class="n-why">${rich(r.why)}</p>${meter(r)}
     ${isErr(r) && r.best ? `<p class="n-fix"><i>建議打法</i><b>${esc(bestText(r))}</b></p>` : ''}
-    <div class="n-acts">${onReplay && s ? btn('從這裡重打', 'data-do="replay"', 'small primary', 'replay') : ''}${s && L ? btn('比較不同打法', 'data-do="cmp"', 'small', 'chart') : ''}</div><div class="n-cmp" aria-live="polite"></div>`;
+    <div class="n-acts">${onReplay ? btn('從這裡重打', 'data-do="replay"', 'small primary', 'replay') : ''}${s && L ? btn('比較不同打法', 'data-do="cmp"', 'small', 'chart') : ''}</div><div class="n-cmp" aria-live="polite"></div>`;
 }
 function meter(r) {
   if (r.eq == null || !(r.odds > 0)) return '';
@@ -70,42 +70,55 @@ function plans(h, r) {
   if (o.length < 3 && L.canRaise) add({ t: 'raise', to: fit(L.toCall ? L.minTo * 1.4 : pot * .5) });
   return { o, text: x => actText({ toCall: L.toCall, curBet: s.curBet, allin: x.t === 'raise' && x.to === L.maxTo, to: x.to, t: x.t }) };
 }
+const LIMIT = 6000, MAXN = 300, STEP = 10;
 async function runCompare(box, h, r, ctx) {
   if (job?.box === box) return;
   stopJob();
-  const out = box.querySelector('.n-cmp'), b = box.querySelector('[data-do=cmp]'), N = 300, p = safe(() => plans(h, r));
+  const out = box.querySelector('.n-cmp'), b = box.querySelector('[data-do=cmp]'), p = safe(() => plans(h, r));
   if (!p) { out.innerHTML = '<p class="n-hint">這手太舊，沒辦法重新模擬。</p>'; return; }
   const me = job = { box, stop() { out.innerHTML = ''; b.disabled = false; } };
   b.disabled = true;
-  out.innerHTML = `<div class="n-sim"><p>每種打法各打 ${N} 次…<b>0%</b></p><i class="n-prog"><u></u></i>${btn('取消', 'data-do="stop"', 'small ghost')}</div>`;
+  out.innerHTML = `<div class="n-sim"><p><span>發牌模擬中…</span><b>0 次</b></p><i class="n-prog"><u></u></i></div><h4 class="n-sub">平均能贏多少</h4><div class="n-evs"></div>${btn('停下來', 'data-do="stop"', 'small ghost')}`;
   out.scrollIntoView?.({ block: 'nearest' });
-  const pc = out.querySelector('b'), fillEl = out.querySelector('u');
+  const pc = out.querySelector('b'), fillEl = out.querySelector('u'), evs = out.querySelector('.n-evs'), t0 = performance.now();
+  // 分小批跑，合併平均與誤差：可以邊跑邊看，差距夠明顯就收工
+  const S = p.o.map(o => ({ o, m: 0, q: 0 })); let n = 0, late = false; const OVER = {};
+  const live = () => { if (job !== me || !box.isConnected) throw me; if (n && performance.now() - t0 > LIMIT) throw OVER; };
+  const view = () => S.map(x => { const m = x.m / n; return { o: x.o, ev: m, err: 1.96 * Math.sqrt(Math.max(0, x.q / n - m * m) / n) }; });
+  const gap = l => { const [x, y] = [...l].sort((x, y) => y.ev - x.ev); return y ? (x.ev - y.ev) / (Math.hypot(x.err, y.err) || 1) : 9; };
+  const rows = (l, done, close) => {
+    const lo = Math.min(0, ...l.map(x => x.ev - x.err)), hi = Math.max(0, ...l.map(x => x.ev + x.err)), W = hi - lo || 1, X = v => (v - lo) / W * 100, mx = Math.max(...l.map(x => x.ev));
+    return l.map(x => `<div class="n-ev ${x.ev < 0 ? 'neg' : ''} ${done && x.ev === mx && !close ? 'top' : ''}"><span>${esc(p.text(x.o))}${x.o.tag ? `<em class="${x.o.tag === '建議' ? 'rec' : ''}">${x.o.tag}</em>` : ''}</span><b>${signed(x.ev)}</b><i><u style="left:${X(Math.min(0, x.ev))}%;width:${Math.max(.6, Math.abs(X(x.ev) - X(0)))}%"></u><s style="left:${X(0)}%"></s><q style="left:${X(x.ev - x.err)}%;width:${2 * x.err / W * 100}%"></q></i></div>`).join('');
+  };
   await new Promise(f => setTimeout(f, 30));
-  let res;
   try {
-    // 畫面離開或按取消時丟出例外，讓模擬迴圈停下
-    const live = () => { if (job !== me || !box.isConnected) throw me; };
-    live();
-    res = await compare(h, r.k, p.o, { trials: N, onProgress: x => { live(); pc.textContent = pct(x); fillEl.style.transform = `scaleX(${x})`; } });
-    live();
+    let shown = 0;
+    while (n < MAXN) {
+      live();
+      const part = await compare(h, r.k, p.o, { trials: STEP, onProgress: live }); live();
+      if (!part.every(x => Number.isFinite(x.ev))) { if (performance.now() - t0 > LIMIT) throw new Error('no sample'); continue; }
+      part.forEach((x, i) => { const v = (x.err / 1.96) ** 2 * STEP; S[i].m += x.ev * STEP; S[i].q += (v + x.ev * x.ev) * STEP; });
+      n += STEP;
+      const now = performance.now(), l = view(); pc.textContent = n + ' 次'; fillEl.style.transform = `scaleX(${Math.max(n / MAXN, Math.min(1, (now - t0) / LIMIT))})`;
+      if (now - shown > 260) { shown = now; evs.innerHTML = rows(l); }
+      if (n >= 50 && gap(l) > 1.25) break;
+      await new Promise(f => setTimeout(f));
+    }
   } catch (e) {
-    if (job === me) { job = null; b.disabled = false; out.innerHTML = e === me ? '' : '<p class="n-hint">模擬沒有成功，再按一次試試。</p>'; }
-    return;
+    if (e !== OVER) { if (job === me) { job = null; b.disabled = false; out.innerHTML = e === me ? '' : '<p class="n-hint">模擬沒有成功，再按一次試試。</p>'; } return; }
+    late = true;
   }
   job = null; b.disabled = false; b.querySelector('span').textContent = '再模擬一次'; ctx.bump('compares'); ctx.persist();
-  const top = [...res].sort((x, y) => y.ev - x.ev), close = top[1] && top[0].ev - top[1].ev < Math.hypot(top[0].err, top[1].err) * .8;
-  const lo = Math.min(0, ...top.map(x => x.ev - x.err)), hi = Math.max(0, ...top.map(x => x.ev + x.err)), W = hi - lo || 1, X = v => (v - lo) / W * 100;
-  out.innerHTML = `<h4 class="n-sub">平均能贏多少</h4><div class="n-evs">${top.map((x, i) => {
-    const a = X(Math.min(0, x.ev)), w = Math.max(.6, Math.abs(X(x.ev) - X(0)));
-    return `<div class="n-ev ${x.ev < 0 ? 'neg' : ''} ${i === 0 && !close ? 'top' : ''}"><span>${esc(p.text(x.o))}${x.o.tag ? `<em class="${x.o.tag === '建議' ? 'rec' : ''}">${x.o.tag}</em>` : ''}</span><b>${signed(x.ev)}</b><i><u style="left:${a}%;width:${w}%"></u><s style="left:${X(0)}%"></s><q style="left:${X(x.ev - x.err)}%;width:${2 * x.err / W * 100}%"></q></i></div>`;
-  }).join('')}</div>
-    <p class="n-hint">${close ? '<b>前兩名差距在誤差內，算差不多。</b>' : `<b>${esc(p.text(top[0].o))}比較好。</b>`}細線是誤差範圍，再跑一次會在這裡面跳動。從這一步算起，棄牌是 0；對手底牌依他的動作重新猜。</p>
-    <p class="n-hint">這是對上這桌對手的結果。對手很弱時，打鬆一點也可能賺；上面的建議以實力相當的對手為準。</p>`;
+  const top = view().sort((x, y) => y.ev - x.ev), close = gap(top) < .8, rec = r.best && top.find(x => x.o.t === r.best.t);
+  const differ = !close && rec && top[0].o.t !== r.best.t;
+  out.innerHTML = `<h4 class="n-sub">平均能贏多少（各打 ${n} 次）</h4><div class="n-evs">${rows(top, true, close)}</div>
+    <p class="n-hint">${close ? `<b>前兩名差距在誤差內，算差不多。</b>${late ? '想看得更準，可以再模擬一次。' : ''}` : `<b>${esc(p.text(top[0].o))}比較好。</b>`}細線是誤差範圍。從這一步算起，棄牌是 0。</p>
+    ${differ ? '<p class="n-note">和建議不一樣？模擬只看這桌對手，他們會犯錯，所以這樣打也賺；換到更強的桌子，照建議比較穩。</p>' : ''}`;
 }
 
 /* ================= 逐步回放 ================= */
 const XY = { 6: [[50, 85], [11, 65], [11, 24], [50, 12], [89, 24], [89, 65]], 2: [[50, 85], [50, 12]], 3: [[50, 85], [14, 26], [86, 26]], 4: [[50, 85], [11, 45], [50, 12], [89, 45]], 5: [[50, 85], [11, 60], [22, 17], [78, 17], [89, 60]] };
-const BET = ([x, y]) => x === 50 ? [y > 50 ? 50 : 66, y > 50 ? 68 : 22] : [x + (x < 50 ? 18 : -18), y > 50 ? 69 : y + 6];
+const BET = ([x, y]) => x === 50 ? [y > 50 ? 50 : 71, y > 50 ? 60 : 21] : [x + (x < 50 ? 20 : -20), y > 50 ? 61 : y + 5];
 export function player(h, ctx) {
   const N = h.actions.length, n = h.players.length, rev = revOf(h), end = rebuild(h);
   const first = [0, 1, 2, 3].map(t => t ? h.actions.findIndex(a => a.street === t) : 0), pots = first.map(k => k < 0 ? null : potOf(rebuild(h, k)));
@@ -113,11 +126,12 @@ export function player(h, ctx) {
     <div class="n-table"></div><p class="n-cap" aria-live="off"></p>
     <input type="range" min="0" max="${N}" value="0" step="1" aria-label="回放進度">
     <div class="n-ctl">${btn('', 'data-p="prev" aria-label="上一步"', 'small', 'back')}${btn('播放', 'data-p="play"', 'small primary', 'play')}${btn('', 'data-p="next" aria-label="下一步"', 'small', 'next')}</div>
-    <label class="n-see"><input type="checkbox"> 亮出所有人的底牌</label></div>`);
+    <label class="n-see"><input type="checkbox"> 看大家的底牌（包含棄牌的人）</label></div>`);
   const T = root.querySelector('.n-table'), cap = root.querySelector('.n-cap'), bar = root.querySelector('input[type=range]'), play = root.querySelector('[data-p=play]');
   const xy = XY[n] || XY[6], faces = h.players.map((p, i) => { const id = i && cidOf(p); return `<span class="n-face">${id ? portrait(id, 'idle') : `<b>${i ? esc(String(p?.name ?? '?').slice(0, 1)) : '你'}</b>`}</span>`; });
-  T.innerHTML = `<div class="n-felt"></div><div class="n-mid"><div class="n-board"></div><div class="n-pot"></div></div>${h.players.map((p, i) => `<div class="n-seat ${i ? '' : 'me'}" style="left:${xy[i][0]}%;top:${xy[i][1]}%">${faces[i]}<span class="n-hole"></span><span class="n-who">${i ? esc(p?.name ?? '對手') : '你'}<em>${posOf(end, i)}</em></span><b class="n-stk"></b><span class="n-say"></span></div><span class="n-bet" style="left:${BET(xy[i])[0]}%;top:${BET(xy[i])[1]}%"></span>`).join('')}`;
+  T.innerHTML = `<div class="n-felt"></div><div class="n-mid"><div class="n-board"></div><div class="n-pot"></div></div>${h.players.map((p, i) => `<div class="n-seat ${i ? '' : 'me'}" style="left:${xy[i][0]}%;top:${xy[i][1]}%">${faces[i]}<span class="n-hole"></span><span class="n-who ${i && String(p?.name ?? '').length > 3 ? 'long' : ''}">${i ? esc(p?.name ?? '對手') : '你'}<em>${posOf(end, i)}</em></span><b class="n-stk"></b><span class="n-say"></span></div><span class="n-bet" style="left:${BET(xy[i])[0]}%;top:${BET(xy[i])[1]}%"></span>`).join('')}`;
   const seats = [...T.querySelectorAll('.n-seat')], bets = [...T.querySelectorAll('.n-bet')], bdEl = T.querySelector('.n-board'), potEl = T.querySelector('.n-pot'), tabs = [...root.querySelectorAll('[data-st]')];
+  const back = `<span class="n-c">${cardBack(ctx?.settings?.back)}</span>`;
   let k = 0, timer = 0, see = false, bdKey = '';
   const put = (node, html) => { if (node._h !== html) { node._h = html; node.innerHTML = html; } };
   function draw() {
@@ -128,7 +142,7 @@ export function player(h, ctx) {
     s.P.forEach((p, i) => {
       const e = seats[i], show = i === 0 || see || (over && s.showdown && !p.folded), win = over ? Math.max(0, s.won[i] - (s.back?.[i] || 0)) : 0;
       e.classList.toggle('out', p.folded); e.classList.toggle('on', s.toAct === i); e.classList.toggle('win', win > 0);
-      put(e.querySelector('.n-hole'), p.folded && !see && i ? '' : (h.holes[i] || []).map(c => show ? card(c) : '<span class="n-c bk"></span>').join(''));
+      put(e.querySelector('.n-hole'), p.folded && !see && i ? '' : (h.holes[i] || []).map(c => show ? card(c) : back).join(''));
       e.querySelector('.n-stk').textContent = num(p.stack);
       const say = win > 0 ? `贏 ${num(win)}` : over && s.showdown && !p.folded ? CAT[catOf(evaluate([...h.holes[i], ...h.board]))] : last?.i === i ? (last.t === 'raise' ? (last.allin ? '全下' : last.curBet ? '加注' : '下注') : { fold: '棄牌', check: '過牌', call: '跟注' }[last.t]) : p.allin && !over ? '全下' : '';
       e.querySelector('.n-say').textContent = say;
@@ -172,7 +186,8 @@ export function mount(root, ctx, params = {}) {
   const W = el(`<div class="n-screen"><div class="a-tabs n-tabs" role="tablist"><button type="button" role="tab" data-tab="hands">手牌</button><button type="button" role="tab" data-tab="weak">弱點報告</button></div><div class="n-main"></div></div>`);
   W.prepend(ctx.topbar('牌譜')); root.append(W);
   const main = W.querySelector('.n-main'); let list = [], io = null;
-  const topOf = e => e ? e.getBoundingClientRect().top - root.getBoundingClientRect().top : null; // 相對畫面，不受轉場位移影響
+  // 用版面座標算，不受轉場動畫的位移影響
+  const topOf = e => { if (!e) return null; let y = -root.scrollTop; for (let x = e; x && x !== root; x = x.offsetParent) y += x.offsetTop; return y; };
   let weakOff = null, dead = false;
 
   function render() {
@@ -221,6 +236,7 @@ export function mount(root, ctx, params = {}) {
     r.classList.toggle('open', on); head.setAttribute('aria-expanded', on); stopJob(); closeTerm();
     if (on) {
       const h = list[+r.dataset.i]; mem.open = h.id; body.innerHTML = '';
+      if (revOf(h).length) ctx.markReview?.(h);
       const p = safe(() => player(h, ctx)); body.append(p || el('<p class="n-hint">這手的動作紀錄不完整，沒辦法回放。</p>'));
       body.append(reviewCards(h, ctx, { onReplay: p ? (hand, k) => { ctx.go('play', { mode: 'replay', hand, k, from: 'notes' }); } : null }));
     } else { body.innerHTML = ''; if (!quiet) mem.open = null; }
@@ -230,7 +246,7 @@ export function mount(root, ctx, params = {}) {
     const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
     if (d.tab) { if (d.tab !== mem.tab) { mem.tab = d.tab; mem.top = 0; mem.open = null; mem.shown = BATCH; render(); } }
     else if (d.f) { mem.filter = d.f; main.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === t)); reveal(t); build(); }
-    else if (d.do === 'hand') { const r = t.closest('.n-hand'); toggle(r, !r.classList.contains('open')); }
+    else if (d.do === 'hand') { const r = t.closest('.n-hand'), on = !r.classList.contains('open'); toggle(r, on); if (on) { const y = topOf(r); if (y > 90 && y + r.offsetHeight > root.clientHeight) root.scrollBy({ top: y - 74, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }
     else if (d.do === 'more') t.parentNode._grow?.();
     else if (d.do === 'clear') { mem.filter = 'all'; mem.venue = 'all'; hands(); }
     else if (d.do === 'play') ctx.go('play', { mode: 'free' });

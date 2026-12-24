@@ -2,7 +2,7 @@
 import * as G from '../game.js';
 import * as fx from '../fx.js';
 import * as drills from '../drills.js';
-import * as coach from '../coach.js';
+import { report } from './weak.js';
 import { countRing } from '../fx.js';
 import { icon } from '../art/cards.js';
 import { portrait } from '../art/characters.js';
@@ -42,12 +42,7 @@ function adapt(r, ok) {
   if (r.heat <= -2) { r.heat = 0; if (r.lv > 1) { r.lv--; return -1; } }
   return 0;
 }
-let leakCache = { key: '', list: [] };
-function leaksOf(ctx) {
-  const h = ctx.hands || [], key = h.length + ':' + (h[0]?.id || '');
-  if (leakCache.key !== key) { let list = []; try { list = h.length ? coach.weakness(h).leaks || [] : []; } catch { /* 舊紀錄不完整 */ } leakCache = { key, list: list.filter(l => l?.drill?.kind) }; }
-  return leakCache.list;
-}
+const leaksOf = ctx => { try { return (report(ctx.hands || [])?.leaks || []).filter(l => l?.drill?.kind); } catch { return []; } };
 
 export function mount(root, ctx, params = {}) {
   let off = false, leave = () => {}, timers = new Set();
@@ -73,7 +68,7 @@ export function mount(root, ctx, params = {}) {
   /* ---------- 一輪 ---------- */
   function round(kind, focus = null) {
     if (!KIND[kind]) kind = 'mix';
-    const used = new Set(), queue = [], log = [], miss = [], retryQ = []; // retryQ: {q, at}
+    const used = new Set(), log = [], miss = [], retryQ = []; // retryQ: {q, at}
     let pos = 0, asked = 0, streak = 0, top = 0, cur = null, answered = true, left = 0, tick = 0, held = 0, right = 0, over = false, nextQ = null;
     const main = rec(ctx.save, kind), timed = () => ctx.save.drills.timer !== false;
     const make = () => {
@@ -87,15 +82,16 @@ export function mount(root, ctx, params = {}) {
       }
       if (q) used.add(q.id); return q;
     };
-    const view = el(`<div class="n-round"><header class="n-rbar"><button type="button" class="n-x" data-do="quit" aria-label="離開這一輪" data-sfx="close">${icon('close')}</button><div class="n-lamps" role="img" aria-label="第 1 題">${'<i></i>'.repeat(TOTAL)}</div><span class="n-clock" aria-hidden="true"></span></header>
+    const view = el(`<div class="n-round"><header class="n-rbar"><button type="button" class="n-x" data-do="quit" aria-label="離開這一輪" data-sfx="close">${icon('close')}</button><div class="n-lamps" role="img" aria-label="第 1 題">${'<i></i>'.repeat(TOTAL)}</div><button type="button" class="n-clock" data-do="timer" data-sfx="tap"></button></header>
       <section class="n-board-wrap"></section>
       <section class="n-teach"><span class="n-bigface"></span><div class="n-bubble" aria-live="polite"></div></section>
       <div class="n-opts" role="group" aria-label="選項"></div>
-      <div class="n-foot"></div></div>`);
+      <section class="n-sheet" aria-live="polite" hidden></section></div>`);
     swap(view);
-    const q$ = s => view.querySelector(s), lamps = [...view.querySelectorAll('.n-lamps i')], clock = q$('.n-clock'), bubble = q$('.n-bubble'), face = q$('.n-bigface'), opts = q$('.n-opts'), foot = q$('.n-foot'), wall = q$('.n-board-wrap');
+    const q$ = s => view.querySelector(s), lamps = [...view.querySelectorAll('.n-lamps i')], clock = q$('.n-clock'), bubble = q$('.n-bubble'), face = q$('.n-bigface'), opts = q$('.n-opts'), sheet = q$('.n-sheet'), teach = q$('.n-teach'), wall = q$('.n-board-wrap');
     const mood = m => { face.innerHTML = portrait('prof', m); };
-    const hold = on => { held += on ? 1 : -1; held = Math.max(0, held); clock.classList.toggle('hold', held > 0 || document.hidden); };
+    let record = false; // 這一輪破紀錄只慶祝一次
+    const hold = on => { held = Math.max(0, held + (on ? 1 : -1)); };
 
     function ask() {
       closeTerm(); held = 0;
@@ -104,21 +100,23 @@ export function mount(root, ctx, params = {}) {
       if (due >= 0) { q = retryQ.splice(due, 1)[0].q; again = true; }
       else if (pos < TOTAL) { q = nextQ || make(); nextQ = null; pos++; }
       if (!q) return pos >= TOTAL || !asked ? (asked ? finish() : fail()) : finish();
-      view.classList.remove('done');
+      sheet.hidden = true; sheet.innerHTML = ''; opts.inert = false;
       cur = { q, again, lamp: pos - 1 }; asked++; answered = false;
       if (!again) lamps.forEach((l, i) => l.classList.toggle('now', i === pos - 1));
       q$('.n-lamps').setAttribute('aria-label', again ? '訂正剛剛錯的題' : `第 ${pos} 題，共 ${TOTAL} 題`);
       const rich = terms();
-      wall.innerHTML = board(q, again ? '訂正' : `第 ${pos} 題`);
+      wall.innerHTML = board(q, again ? '訂正' : '');
       mood(again ? 'think' : 'idle');
-      bubble.className = 'n-bubble'; bubble.innerHTML = `${asked === 1 || again ? `<i class="n-aside">${say(again ? 'again' : 'ready')}</i>` : ''}<b>${rich(q.prompt)}</b>`;
-      opts.className = 'n-opts ' + (q.options.some(o => o.label.length > (q.options.length === 3 ? 7 : 10)) ? 'long' : q.options.length === 3 ? 'three' : ''); opts.innerHTML = q.options.map((o, i) => `<button type="button" class="n-opt" data-id="${esc(o.id)}" data-sfx=""><kbd>${i + 1}</kbd><span>${esc(o.label)}</span></button>`).join('');
-      foot.innerHTML = `<button type="button" class="n-timer" data-do="timer" aria-pressed="${timed()}">${timed() ? '計時中，按這裡關掉' : '沒有計時，按這裡打開'}</button>`;
-      startClock();
+      const long = q.prompt.length > 62;
+      teach.classList.toggle('wide', long); bubble.innerHTML = `${(asked === 1 || again) && q.prompt.length < 46 ? `<i class="n-aside">${say(again ? 'again' : 'ready')}</i>` : ''}<b>${rich(q.prompt)}</b>`; bubble.scrollTop = 0;
+      opts.className = 'n-opts ' + (q.options.length < 4 ? 'long' : '');
+      opts.innerHTML = q.options.map((o, i) => `<button type="button" class="n-opt" data-id="${esc(o.id)}" data-sfx=""><kbd>${i + 1}</kbd><span>${esc(o.label)}</span></button>`).join('');
+      clock.disabled = false; startClock();
     }
     function startClock() {
-      clearInterval(tick); clock.className = 'n-clock'; clock.innerHTML = '';
-      if (!timed() || answered) return;
+      clearInterval(tick); clock.className = 'n-clock'; clock.setAttribute('aria-label', timed() ? '倒數中，按一下改成不計時' : '不計時，按一下開始倒數');
+      if (!timed()) { clock.classList.add('idle'); clock.innerHTML = '<small>不計時</small>'; return; }
+      if (answered) return;
       const sec = clamp(Math.round(cur.q.seconds || 20), 5, 90); left = sec * 1000;
       clock.innerHTML = `<b>${sec}</b>${countRing(sec)}`; const b = clock.firstChild; let t0 = performance.now(), shown = sec;
       tick = setInterval(() => {
@@ -134,9 +132,9 @@ export function mount(root, ctx, params = {}) {
     function answer(id) {
       if (answered || !cur || off) return; answered = true; clearInterval(tick); clock.classList.add('hold'); closeTerm();
       const { q, again } = cur, ok = id != null && q.answer.includes(id), r = rec(ctx.save, q.kind in STAT ? q.kind : kind);
-      view.classList.add('done');
-      opts.querySelectorAll('.n-opt').forEach(b => { const y = q.answer.includes(b.dataset.id), me = b.dataset.id === id; b.disabled = true; b.classList.add(y ? 'yes' : me ? 'no' : 'dim'); if (me) b.classList.add('me'); if (y || me) b.insertAdjacentHTML('beforeend', icon(y ? 'check' : 'close')); });
-      const pick = opts.querySelector('.me'), good = opts.querySelector('.yes');
+      opts.inert = true; clock.disabled = true;
+      opts.querySelectorAll('.n-opt').forEach(b => { const y = q.answer.includes(b.dataset.id), me = b.dataset.id === id; b.classList.add(b.dataset.id === q.best ? 'yes' : y ? 'alt' : me ? 'no' : 'dim'); if (me) b.classList.add('me'); });
+      const pick = opts.querySelector('.me'), was = main.best;
       let step = 0;
       if (again) {
         const m = miss.find(x => x.q === q); if (m) m.fixed = ok;
@@ -148,17 +146,21 @@ export function mount(root, ctx, params = {}) {
         else { streak = 0; miss.push({ q, id, fixed: false }); retryQ.push({ q, at: log.length + 2 + (Math.random() * 2 | 0) }); }
       }
       ctx.sfx(ok ? 'good' : id == null ? 'timeup' : 'bad', ok && streak > 1 ? { pitch: 1 + Math.min(streak, 10) * .03 } : {});
-      if (ok) { fx.burst(pick, streak >= 5 ? 'star' : 'spark', { n: 12 }); if (!again && streak >= 3) { fx.combo(streak, { label: '連對', at: wall, hold: 420 }); ctx.sfx('combo', { step: streak - 3 }); } }
-      else { fx.shake(1); pick?.classList.add('n-nope'); }
-      mood(ok ? 'happy' : id == null ? 'shock' : 'think');
-      const rich = terms(), best = q.options.find(o => o.id === q.best), alt = ok && id !== q.best && best;
-      bubble.className = 'n-bubble ' + (ok ? 'ok' : 'no');
-      bubble.innerHTML = `<b class="n-ver">${icon(ok ? 'check' : 'close')}${ok ? '答對了' : id == null ? '時間到' : '答錯了'}${!ok ? `，答案是「${esc(best?.label || good?.textContent)}」` : ''}</b><p>${rich(q.explain)}</p>${alt ? `<p>「${esc(best.label)}」也可以，而且更常用。</p>` : ''}<i class="n-aside">${again ? say(ok ? 'fixed' : 'still') : ok ? say(streak >= 4 ? 'hot' : 'good') : say(id == null ? 'time' : 'bad')}${step ? `　難度${step > 0 ? '升到' : '降到'} ${r.lv}。` : ''}</i>`;
-      bubble.scrollTop = 0;
-      const lastOne = pos >= TOTAL && !retryQ.length;
-      foot.innerHTML = btn(lastOne ? '看成績' : '下一題', 'data-do="next" disabled', 'primary big', 'next');
-      // 稍等一下才能按，避免連點把解說跳掉
-      later(() => { const n = foot.querySelector('[data-do=next]'); if (n) { n.disabled = false; n.focus({ preventScroll: true }); } if (!nextQ && pos < TOTAL && !over) nextQ = make(); }, 260);
+      const broke = ok && !again && !record && was >= 3 && main.run > was;
+      if (ok) {
+        chalk(wall.querySelector('.hero .n-cards') || wall.querySelector('.n-wall')); fx.burst(pick, streak >= 5 ? 'star' : 'spark', { n: 12 });
+        if (broke) { record = true; wall.querySelector('.n-wall').append(el(`<div class="n-record">新紀錄<b>${main.run} 連對</b></div>`)); fx.confetti({ n: 60 }); ctx.sfx('star'); }
+        else if (!again && streak >= 3) { fx.combo(streak, { label: '連對', at: wall, hold: 420 }); ctx.sfx('combo', { step: streak - 3 }); }
+      } else { fx.shake(1); pick?.classList.add('n-nope'); }
+      const m = ok ? broke || streak >= 5 ? 'allin' : 'happy' : id == null ? 'shock' : 'think'; mood(m);
+      const rich = terms(), lastOne = pos >= TOTAL && !retryQ.length, name = x => esc(q.options.find(o => o.id === x)?.label ?? '');
+      const tags = [[q.best, 'yes', '最好'], ...q.answer.filter(x => x !== q.best).map(x => [x, 'alt', '也可以']), ...(ok || id == null ? [] : [[id, 'no', '你選的']])];
+      sheet.innerHTML = `<div class="n-atop"><span class="n-bigface">${portrait('prof', m)}</span><div><b class="n-ver ${ok ? 'ok' : 'no'}">${icon(ok ? 'check' : 'close')}${ok ? '答對了' : id == null ? '時間到' : '答錯了'}</b><i class="n-aside">${broke ? '破紀錄了，這頁我要留著。' : again ? say(ok ? 'fixed' : 'still') : ok ? say(streak >= 4 ? 'hot' : 'good') : say(id == null ? 'time' : 'bad')}${step ? `難度${step > 0 ? '升到' : '降到'} ${r.lv}。` : ''}</i></div></div>
+        <div class="n-tags">${tags.map(([x, c, t]) => `<span class="${c}"><em>${t}</em>${name(x)}${x === id && c !== 'no' ? '（你選的）' : ''}</span>`).join('')}</div><p class="n-expl" tabindex="-1">${rich(q.explain)}</p>${btn(lastOne ? '看成績' : '下一題', 'data-do="next" disabled', 'primary', 'next')}`;
+      // 先讓人看到選項變色，再滑出解說；稍等才能按，避免連點跳掉
+      later(() => { sheet.hidden = false; }, 200);
+      later(() => { const n = sheet.querySelector('[data-do=next]'); if (n) { n.disabled = false; n.focus({ preventScroll: true }); } }, 420);
+      later(() => { if (!nextQ && pos < TOTAL && !over) nextQ = make(); }, 620);
       ctx.persist();
     }
     function tally(ok, r) { // 這個科目自己的連對（跨輪累積）
@@ -177,14 +179,14 @@ export function mount(root, ctx, params = {}) {
       const t = e.target.closest('button'); if (!t || t.disabled) return;
       if (t.dataset.id != null && t.classList.contains('n-opt')) answer(t.dataset.id);
       else if (t.dataset.do === 'next') { if (answered) { t.disabled = true; ask(); } }
-      else if (t.dataset.do === 'timer') { ctx.save.drills.timer = !timed(); ctx.persist(); t.setAttribute('aria-pressed', timed()); t.textContent = timed() ? '計時中，按這裡關掉' : '沒有計時，按這裡打開'; startClock(); }
+      else if (t.dataset.do === 'timer') { if (answered) return; ctx.save.drills.timer = !timed(); ctx.persist(); startClock(); }
       else if (t.dataset.do === 'quit') { if (!log.length) return exit(); hold(true); const y = await ctx.confirm('這一輪還沒做完，現在離開就沒有經驗值。', { ok: '離開', cancel: '繼續作答' }); hold(false); if (y && !off && !over) exit(); }
     };
     const exit = () => { over = true; params.from === 'notes' && focus ? ctx.back() : menu(); };
     const key = e => {
       if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('#layers > *')) return;
       const n = +e.key; if (!answered && n >= 1 && n <= cur?.q.options.length) { e.preventDefault(); answer(cur.q.options[n - 1].id); }
-      else if (answered && !over && (e.key === 'Enter' || e.key === ' ') && !e.target.closest?.('button')) { e.preventDefault(); foot.querySelector('[data-do=next]:not([disabled])')?.click(); }
+      else if (answered && !over && (e.key === 'Enter' || e.key === ' ') && !e.target.closest?.('button')) { e.preventDefault(); sheet.querySelector('[data-do=next]:not([disabled])')?.click(); }
     };
     view.addEventListener('click', click); document.addEventListener('keydown', key);
     leave = () => { over = true; clearInterval(tick); document.removeEventListener('keydown', key); };
@@ -217,6 +219,8 @@ export function mount(root, ctx, params = {}) {
 }
 
 /* ---------- 黑板 ---------- */
+// 粉筆手繪圈，圈住答對的手牌
+const chalk = box => box?.append(el('<svg class="n-chalk" viewBox="0 0 200 120" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M34 22C70 4 142 3 175 26C204 48 190 95 142 108C96 121 30 114 12 82C-3 50 22 20 78 11C104 7 130 9 150 15"/></svg>'));
 const ORDER = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 // 座位照行動順序排一列：誰棄牌、誰下多少、你在哪
 function seatStrip(seats) {
@@ -226,7 +230,7 @@ function seatStrip(seats) {
 }
 function board(q, label) {
   const pot = +q.pot || 0, call = +q.toCall || 0;
-  return `<div class="n-wall"><span class="n-no">${label}</span><h2>${esc(q.title)}</h2>
+  return `<div class="n-wall">${label ? `<span class="n-no">${label}</span>` : ''}<h2>${esc(q.title)}</h2>
     ${seatStrip(q.seats)}
     ${q.board?.length ? `<div class="n-line"><i>公牌</i>${cards(q.board, 'bd')}</div>` : ''}
     ${q.hero?.length ? `<div class="n-line hero"><i>你的牌</i>${cards(q.hero, 'big')}</div>` : ''}

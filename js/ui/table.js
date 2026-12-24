@@ -446,7 +446,7 @@ export function mount(root, ctx, params = {}) {
     catch (e) { console.error(e); revEl.innerHTML = h.rev.map(r => `<p class="t-plain">${esc(r.why)}</p>`).join(''); }
     markReviewed();
   }
-  function markReviewed() { if (ended && !replay && ended.rev?.length && (view.mode !== 'port' || openRev) && !reviewed.has(ended.id)) { reviewed.add(ended.id); G.bump(save, 'reviews'); } }
+  function markReviewed() { if (ended && !replay && ended.rev?.length && (view.mode !== 'port' || openRev) && !reviewed.has(ended.id)) { reviewed.add(ended.id); ctx.markReview(ended); } }
   function setOpen(v) {
     openRev = v; view.el.classList.toggle('open', v); E('.t-grab').setAttribute('aria-expanded', v); E('.t-grab').setAttribute('aria-label', v ? '收起檢討' : '展開檢討'); const b = E('.t-foot .rev span'); if (b) b.textContent = v ? '收起' : revLabel; if (v) { markReviewed(); revEl.scrollTop = 0; }
   }

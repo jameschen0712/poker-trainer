@@ -6,7 +6,7 @@ import { cardStr } from '../cards.js';
 export const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 export const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 export const num = x => { const v = Math.round((+x || 0) / 10) / 10; return Number.isInteger(v) ? '' + v : v.toFixed(1); };
-export const signed = x => (x > 0 ? '+' : x < 0 ? '−' : '') + num(Math.abs(x)) + 'BB';
+export const signed = x => num(x) === '0' || num(x) === '-0' ? '0BB' : (x > 0 ? '+' : x < 0 ? '−' : '') + num(Math.abs(x)) + 'BB';
 export const tone = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
 export const pct = x => Math.round(x * 100) + '%';
 export const isErr = r => r.g === 'bad' || r.g === 'minor';

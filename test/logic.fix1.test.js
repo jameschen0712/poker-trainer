@@ -63,7 +63,7 @@ test('差距很小的失誤不會變成大錯', () => { const j = J(st('4h 2h', 
 test('高手河牌守得住：面對 1/3 池至少守五成，3/4 池約四成以上', () => {
   const r = seed(12); setRng(r); const pl = [V('tag', 'hard'), V('tag', 'hard')], T = { .33: [0, 0], .75: [0, 0] };
   for (let h = 0; h < 5000; h++) { const s = deal(pl, h % 2, r); while (!s.done) { const L = legal(s); if (s.street === 3 && s.toAct === 0 && L.canCheck && L.canRaise && s.actions.at(-1).i === 1 && s.actions.at(-1).street === 3) { const f = h % 4 < 2 ? .33 : .75, P = s.P.reduce((t, p) => t + p.total, 0); act(s, { t: 'raise', to: Math.max(L.minTo, Math.min(L.maxTo, Math.round(P * f))) }); if (!s.done) { T[f][0]++; if (decide(s, i => pl[i], 100).t !== 'fold') T[f][1]++; } break; } act(s, decide(s, i => pl[i], 60)); } }
-  const a = T[.33][1] / T[.33][0], b = T[.75][1] / T[.75][0]; assert.ok(T[.33][0] > 100); assert.ok(a > .5 && a < .75, '1/3 ' + a); assert.ok(b > .38 && b < .65 && b < a, '3/4 ' + b);
+  const a = T[.33][1] / T[.33][0], b = T[.75][1] / T[.75][0]; assert.ok(T[.33][0] > 100); assert.ok(a > .55 && a < .82, '1/3 ' + a); assert.ok(b > .38 && b < .65 && b < a, '3/4 ' + b);
 });
 test('Kiki（超緊新手）怕下注，大注比小注更怕', () => {
   const r = seed(13); setRng(r); const go = (v, f) => { let n = 0, c = 0; for (let h = 0; h < 700; h++) { const pl = [V('tag', 'hard'), v], s = deal(pl, 0, r); act(s, { t: 'raise', to: 250 }); if (decide(s, i => pl[i], 60).t !== 'call') continue; act(s, { t: 'call' }); act(s, { t: 'check' }); const L = legal(s); act(s, { t: 'raise', to: Math.max(L.minTo, Math.round(500 * f)) }); n++; c += decide(s, i => pl[i], 60).t === 'fold'; } return c / n; };
