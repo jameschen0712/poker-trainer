@@ -1,0 +1,49 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>河牌夜 特效展示</title>
+<link rel="stylesheet" href="../fx.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12141f;color:#fff3dc;font:14px/1.4 "Noto Sans TC","PingFang TC",sans-serif;overflow:hidden}
+#app{position:relative;height:100vh;max-width:480px;margin:auto}
+#amb{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.felt{position:absolute;left:8%;right:8%;top:14%;height:44%;border-radius:150px;background:#1c6b57;border:9px solid #5b3324;outline:3px solid #1a1420}
+.seat{position:absolute;width:62px;height:62px;margin:-31px;border-radius:50%;background:#1f2440;border:3px solid #1a1420}
+.seat svg{width:100%;height:100%;border-radius:50%}
+.card{width:44px;height:62px}.card svg{display:block;width:100%;height:100%}
+#board{position:absolute;left:0;right:0;top:32%;display:flex;gap:5px;justify-content:center}#board .card{border-radius:5px;box-shadow:inset 0 0 0 1px #ffffff30}
+#hero{position:absolute;left:0;right:0;top:55.5%;display:flex;gap:2px;justify-content:center}#hero .card{width:60px;height:84px}#h1{transform:rotate(-6deg)}#h2{transform:rotate(6deg)}
+#pot{position:absolute;left:50%;top:27%;translate:-50% 0;font-weight:900;background:#0008;border-radius:20px;padding:2px 14px}
+#stars{position:absolute;top:41%;left:0;right:0;display:flex;justify-content:center;gap:8px}#stars svg{width:52px}#stars[hidden]{display:none}
+#ui{position:absolute;left:0;right:0;bottom:0;padding:6px;display:flex;flex-wrap:wrap;gap:4px;background:#1a1420e6}
+#ui button{font:700 12px/1 inherit;font-family:inherit;padding:9px 8px;border:2px solid #1a1420;border-radius:8px;background:#ffb84d;color:#1a1420}
+</style></head><body>
+<div id="app" data-fx-shake><canvas id="amb"></canvas><div class="felt"></div><div id="pot">120</div>
+<div id="board"><div class="card" id="b0"></div><div class="card" id="b1"></div><div class="card" id="b2"></div><div class="card" id="b3"></div><div class="card" id="b4"></div></div>
+<div id="hero"><div class="card" id="h1"></div><div class="card" id="h2"></div></div><div id="stars" hidden></div><div id="ui"></div></div>
+<script type="module">
+import fx from '../js/fx.js';
+const $ = s => document.querySelector(s), app = $('#app'), wait = ms => new Promise(r => setTimeout(r, ms));
+const face = (r, s, c) => `<svg viewBox="0 0 100 140"><rect x="3" y="3" width="94" height="134" rx="11" fill="#fffaf0" stroke="#1a1420" stroke-width="5"/><text x="50" y="66" font-size="58" font-weight="900" text-anchor="middle" fill="${c}">${r}</text><text x="50" y="122" font-size="52" text-anchor="middle" fill="${c}">${s}\uFE0E</text></svg>`;
+const back = `<svg viewBox="0 0 100 140"><rect x="3" y="3" width="94" height="134" rx="11" fill="#fff3dc" stroke="#1a1420" stroke-width="5"/><rect x="13" y="13" width="74" height="114" rx="6" fill="#ff4f5e"/><path d="M50 30L78 70 50 110 22 70Z" fill="#fff3dc"/><path d="M50 48L66 70 50 92 34 70Z" fill="#c02c45"/></svg>`;
+const F = [face('A', '♠', '#1a1420'), face('K', '♥', '#e0334a'), face('9', '♦', '#2b62c9'), face('7', '♣', '#1f8a4c'), face('Q', '♠', '#1a1420')];
+const star = '<svg viewBox="0 0 60 60"><path d="M30 5l7.6 16.4L55 23.6 42 36l3.4 18L30 45 14.600 54 18 36 5 23.600l17.400-2.200z" fill="#ffb84d" stroke="#1a1420" stroke-width="4" stroke-linejoin="round"/></svg>';
+const seats = [[50, 15], [13, 24], [87, 24], [13, 48], [87, 48], [24, 63]].map(([x, y], i) => { const d = document.createElement('div'); d.className = 'seat'; d.dataset.fxSoft = ''; d.style.cssText = `left:${x}%;top:${y}%`; d.innerHTML = `<svg viewBox="0 0 100 100" style="--phase:${i}"><g class="body"><circle cx="50" cy="96" r="34" fill="#35c9b8" stroke="#1a1420" stroke-width="4"/><circle cx="50" cy="46" r="26" fill="#f0b98d" stroke="#1a1420" stroke-width="4"/><g class="eyes"><circle cx="41" cy="46" r="3.500"/><circle cx="59" cy="46" r="3.500"/></g></g></svg>`; app.append(d); return d; });
+const B = [0, 1, 2, 3, 4].map(i => $('#b' + i)), H = [$('#h1'), $('#h2')], pot = $('#pot'), amb = $('#amb');
+let art = '<svg viewBox="0 0 400 560"><path d="M60 560Q60 330 200 330T340 560Z" fill="#ff8a3c" stroke="#1a1420" stroke-width="9"/><circle cx="200" cy="200" r="120" fill="#f0b98d" stroke="#1a1420" stroke-width="9"/></svg>'; try { art = (await import('../js/art/characters.js')).fullArt('akai'); } catch { }
+const cb = $('#ui'); let n = 1, k = 0; const V = ['alley', 'rooftop', 'harbor', 'theater', 'cloud', 'title'];
+const demo = {
+  發牌: async () => { for (const h of [...H, ...B]) { fx.dealCard(seats[0], h, back); await wait(80); } },
+  翻牌: () => Promise.all(B.slice(0, 3).map((b, i) => wait(i * 110).then(() => fx.flip(b, F[i])))),
+  慢翻河牌: () => fx.flip(B[4], F[4], { slow: true }),
+  翻手牌: () => Promise.all(H.map((h, i) => fx.flip(h, F[i]))),
+  棄牌: () => fx.muck(H), 下注: () => fx.chipsTo(seats[3], pot, 60), 收池: () => fx.potTo(pot, seats[2], { amount: 120 }),
+  震動: () => fx.shake(3), 火花: () => fx.burst(pot, 'spark'), 金幣: () => fx.burst(pot, 'coin'), 噴牌: () => fx.burst(pot, 'card'), 噴星: () => fx.burst(pot, 'star'), 煙: () => fx.burst(pot, 'smoke'), 彩紙: () => fx.confetti(),
+  全下: () => fx.banner('全下', 'allin'), 大勝: () => fx.banner('大勝', 'bigwin', { sub: '+128 BB' }), 魔王: () => fx.banner('魔王登場', 'boss', { sub: '外送員 阿凱' }), 魔王立繪: () => fx.banner('魔王登場', 'boss', { sub: '外送員 阿凱', art }), 過關: () => fx.banner('過關', 'clear', { sub: '巷口快炒店' }), 升級: () => fx.banner('等級提升', 'levelup', { sub: 'Lv 7 夜市常客' }),
+  數字: () => fx.countUp(pot, 120, 1860), 連擊: () => { n = n >= 16 ? 2 : n + (n > 5 ? 3 : 1); return fx.combo(n); },
+  對話: () => { seats.forEach((s, i) => fx.speech(s, ['這把我跟定了', '你是不是在唬我？', '再來一杯，我就全下。', '嗯。', '欸欸欸，這張牌也太剛好了吧！', '先棄了'][i])); },
+  星星: async () => { const s = $('#stars'); s.hidden = false; s.innerHTML = star.repeat(3); await fx.starReveal(s.children); await wait(900); s.hidden = true; },
+  場景: () => fx.ambient(V[k++ % 6], amb),
+  座位: () => { seats[1].classList.toggle('turn-ring'); seats[2].classList.toggle('allin-pulse'); const c = seats[4].querySelector('.count-ring'); c ? c.remove() : seats[4].insertAdjacentHTML('beforeend', fx.countRing(6)); seats[5].classList.remove('pop-in'); seats[5].offsetWidth; seats[5].classList.add('pop-in'); },
+  倍速: e => { e.textContent = '倍速 ' + fx.speed(fx.speed() === 1 ? 2 : 1); }, 略過: () => fx.skip(), 減少動態: e => { e.textContent = '減少動態 ' + fx.reduced(!fx.reduced()); }
+};
+for (const [name, f] of Object.entries(demo)) { const b = document.createElement('button'); b.className = 'press'; b.textContent = name; b.onclick = () => f(b); cb.append(b); }
+Object.assign(window, { fx, demo, seats, B, H, pot, amb, F, back, star, ready: true });
+</script></body></html>

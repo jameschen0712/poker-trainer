@@ -1,0 +1,121 @@
+/* 河牌夜：特效樣式。層級都用變數，可在 :root 覆寫 */
+:root{--fx-z:900;--fx-z-ghost:1;--fx-z-speech:2;--fx-z-banner:3;--fx-z-canvas:4;--fx-z-combo:5;
+--fx-combo-top:30%;--fx-combo-right:14px;--fx-ink:#1a1420;--fx-cream:#fff3dc;--fx-amber:#ffb84d;--fx-red:#ff4f5e;--fx-teal:#35c9b8;
+--fx-font:"Noto Sans TC","PingFang TC","Heiti TC","Microsoft JhengHei",system-ui,sans-serif}
+#fx-layer,#fx-layer *{pointer-events:none!important;box-sizing:border-box}
+#fx-layer{position:fixed;inset:0;z-index:var(--fx-z);overflow:hidden;contain:strict;user-select:none;-webkit-user-select:none}
+.fx-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:var(--fx-z-canvas)}
+.fx-card,.fx-chip{position:absolute;z-index:var(--fx-z-ghost);will-change:transform,opacity}
+.fx-fit{position:absolute;inset:0}.fx-fit>*{width:100%;height:100%;display:block}
+.fx-card-shadow{position:absolute;inset:0;border-radius:8%;background:#0b0a14;opacity:0}
+.fx-chip svg{display:block;width:100%;height:100%;overflow:visible}
+
+/* 翻牌 */
+.fx-flip{position:relative;transform-style:preserve-3d;will-change:transform}
+.fx-back,.fx-front{backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.fx-front{transform:rotateY(180deg)}
+.fx-fit>.fx-glint{position:absolute;inset:0;overflow:hidden;border-radius:9%;width:auto;height:auto}
+.fx-glint i{position:absolute;top:-10%;bottom:-10%;left:0;width:55%;transform:translateX(-200%);background:linear-gradient(90deg,#fff0,#ffffffd9 45%,#ffffffd9 55%,#fff0)}
+
+/* 粗描邊字：底層描邊、上層填色 */
+.fx-title i,.fx-combo i{position:relative;display:inline-block;font-style:normal;isolation:isolate;will-change:transform}
+.fx-title i,.fx-combo i{color:transparent}
+.fx-title i::before,.fx-title i::after,.fx-combo i::before,.fx-combo i::after{content:attr(data-c);position:absolute;inset:0;padding:inherit;z-index:-1}
+.fx-title i::after,.fx-combo i::after{z-index:1;-webkit-background-clip:text;background-clip:text;background-image:var(--fill)}
+.fx-title i::before,.fx-combo i::before{color:var(--fx-ink);-webkit-text-stroke:var(--sw) var(--fx-ink);text-shadow:0 .055em 0 var(--fx-ink);transform:translateY(.02em)}
+
+/* 橫幅 */
+.fx-banner{position:absolute;inset:0;z-index:var(--fx-z-banner);display:grid;place-items:center;font-family:var(--fx-font);--bh:clamp(130px,42vw,230px)}
+.fx-banner>*{grid-area:1/1}
+.fx-dim,.fx-flash,.fx-lines,.fx-rays{position:absolute;inset:0}
+.fx-dim{background:#0d0c18;opacity:0}.fx-flash{background:#ffd9a0;opacity:0}
+.fx-lines svg,.fx-rays svg{width:100%;height:100%;display:block;overflow:visible}.fx-lines,.fx-rays{opacity:0}
+.fx-band{position:absolute;left:-12%;right:-12%;top:calc(50% - var(--bh)/2);height:var(--bh);will-change:transform}
+.fx-band svg{width:100%;height:100%;display:block;overflow:visible}
+.fx-mid{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:100vw}
+.fx-title{--fs:min(calc(82vw/var(--n)),150px);--sw:calc(var(--fs)*.115);font-size:var(--fs);line-height:1.12;font-weight:900;white-space:nowrap;color:var(--fx-cream);letter-spacing:.07em;margin-right:-.07em}
+.fx-title.huge{--fs:min(calc(94vw/var(--n)),210px)}
+.fx-title{--fill:linear-gradient(#fff 34%,#ffc98a 92%)}
+/* 進場前先藏起來，由動畫帶出 */
+.fx-banner:not(.calm) :is(.fx-title i,.fx-sub,.fx-art,.fx-stamp){opacity:0}.fx-stamp .fx-title i{opacity:1!important}.fx-band{transform:scale(1,0)}
+.fx-sub{font-weight:900;font-size:clamp(17px,5vw,26px);line-height:1.2;color:var(--fx-cream)}
+.fx-sub span{display:inline-block;background:var(--fx-ink);border:2.5px solid var(--fx-cream);border-radius:4px 14px 4px 14px;padding:5px 16px}
+.k-bigwin .fx-title{--fill:linear-gradient(#fffbe8 34%,#ffe066 58%,#fff3b8 92%)}
+.k-boss .fx-title{--fill:linear-gradient(#fff 34%,#ff8f9b 92%);--fs:min(calc(80vw/var(--n)),130px)}.k-boss .fx-sub span{background:var(--fx-red);border-color:var(--fx-ink);color:#fff}
+.k-levelup .fx-title{--fill:linear-gradient(#fff 34%,#ffcf73 92%)}
+.fx-bar{position:absolute;left:0;right:0;height:16%;background:#08070f}.fx-bar.top{top:0;border-bottom:4px solid var(--fx-red)}.fx-bar.bot{bottom:0;border-top:4px solid var(--fx-red)}
+.k-boss .b2{--bh:clamp(190px,64vw,330px)}.k-boss.has-art .b2{--bh:clamp(300px,54vh,520px)}
+.k-boss.has-art .b1{top:auto;bottom:19%;--bh:clamp(120px,36vw,190px)}.k-boss.has-art .fx-mid{align-self:end;margin-bottom:calc(19vh + 4px)}
+@media (min-width:600px){.fx-art{bottom:calc(19% + 90px)}}
+.fx-art{position:absolute;top:13%;bottom:calc(19% + 13vw);left:0;right:0;display:grid;place-items:end center}.fx-art>*{height:100%;max-width:100%}
+.fx-slash{position:absolute;left:-10%;right:-10%;top:calc(50% - 4px);height:8px;background:#fff;opacity:0}
+.fx-stamp{position:relative;width:min(62vw,270px);aspect-ratio:1;display:grid;place-items:center}.fx-stamp>*{grid-area:1/1}.fx-stamp svg{width:100%;height:100%}
+.fx-title.stamp{--fs:min(calc(41vw/var(--n)),176px*1/var(--n))}
+.fx-ring{width:min(56vw,250px);aspect-ratio:1;border:12px solid var(--fx-cream);border-radius:50%;opacity:0}
+.fx-chev{position:absolute;top:44%;width:120px;opacity:0;will-change:transform}.fx-chev svg{display:block;width:100%}
+
+/* 連擊 */
+.fx-combo{position:absolute;top:var(--fx-combo-top);right:var(--fx-combo-right);z-index:var(--fx-z-combo);font-family:var(--fx-font)}
+.fx-combo-in{display:flex;align-items:baseline;gap:4px;font-weight:900;line-height:1;will-change:transform}
+.fx-combo i{--sw:10px;--fill:linear-gradient(#fff 8%,var(--c) 48%,var(--d) 100%)}
+.fx-combo .num{font-size:calc(50px*var(--k));letter-spacing:-.02em;font-style:italic;padding-right:.08em}
+.fx-combo .lab{font-size:calc(23px*var(--k));--sw:8px}
+
+/* 漫畫對話框 */
+.fx-speech{position:absolute;z-index:var(--fx-z-speech);width:max-content;max-width:min(62vw,230px);background:var(--fx-cream);border:3px solid var(--fx-ink);border-radius:18px 15px 19px 14px/15px 18px 14px 19px;padding:8px 13px 9px;font:800 15px/1.4 var(--fx-font);color:var(--fx-ink);box-shadow:3px 4px 0 #0d0c1866;will-change:transform,opacity}
+.fx-speech p{margin:0;text-wrap:balance;overflow-wrap:anywhere}
+.fx-tail{position:absolute;width:26px;height:20px;overflow:visible}
+
+/* ---------- 通用 class ---------- */
+.press{transition:transform .16s cubic-bezier(.34,1.56,.64,1);touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.press:active:not(:disabled){transform:translateY(3px) scale(.95);transition-duration:.04s}
+
+/* 輪到誰：加在頭像（自動沿用圓角）。--ring 換色 */
+.turn-ring{position:relative}
+.turn-ring::before,.turn-ring::after{content:"";position:absolute;inset:-6px;border-radius:inherit;border:3.5px solid var(--ring,var(--fx-amber));pointer-events:none}
+.turn-ring::before{animation:fx-ring 1.3s ease-out infinite}
+.turn-ring::after{animation:fx-glow .65s ease-in-out infinite alternate}
+@keyframes fx-ring{from{transform:scale(1);opacity:.95}to{transform:scale(1.32);opacity:0}}
+@keyframes fx-glow{from{opacity:.65;transform:scale(.985)}to{opacity:1;transform:scale(1.03)}}
+
+/* 倒數環：fx.countRing(秒) 產生結構，只轉 transform；最後 30% 變紅 */
+.count-ring{position:absolute;inset:-7px;border-radius:50%;pointer-events:none;--w:5px}
+.count-ring i{position:absolute;top:0;bottom:0;width:50%;overflow:hidden}
+.count-ring i:first-child{right:0}.count-ring i:last-child{left:0}
+.count-ring b{position:absolute;top:0;bottom:0;width:200%;border-radius:50%;border:var(--w) solid var(--fx-teal)}
+.count-ring i:first-child b{right:0;border-left-color:#0000;border-bottom-color:#0000;transform:rotate(45deg);animation:fx-cd1 var(--t,10s) linear forwards}
+.count-ring i:last-child b{left:0;border-right-color:#0000;border-top-color:#0000;transform:rotate(45deg);animation:fx-cd2 var(--t,10s) linear forwards}
+.count-ring::after{content:"";position:absolute;inset:0;border-radius:50%;border:var(--w) solid var(--fx-red);opacity:0;animation:fx-cd3 .5s ease-in-out calc(var(--t,10s)*.7) 99 alternate}
+@keyframes fx-cd1{0%{transform:rotate(45deg)}50%,100%{transform:rotate(225deg)}}
+@keyframes fx-cd2{0%,50%{transform:rotate(45deg)}100%{transform:rotate(225deg)}}
+@keyframes fx-cd3{from{opacity:0}to{opacity:.55}}
+
+/* 入場：--d 設延遲，做錯落 */
+.pop-in{animation:fx-pop .34s cubic-bezier(.34,1.56,.64,1) var(--d,0s) backwards}
+.slide-up{animation:fx-up .32s cubic-bezier(.16,1,.3,1) var(--d,0s) backwards}
+@keyframes fx-pop{from{opacity:0;transform:scale(.5)}}
+@keyframes fx-up{from{opacity:0;transform:translateY(36px)}}
+
+/* 全下座位：震動＋紅光脈動 */
+.allin-pulse{position:relative;animation:fx-jit .32s linear infinite}
+.allin-pulse::after{content:"";position:absolute;inset:-5px;border-radius:inherit;border:4px solid var(--fx-red);box-shadow:0 0 16px 3px #ff4f5e99;pointer-events:none;animation:fx-glow2 .42s ease-in-out infinite alternate}
+@keyframes fx-jit{0%,100%{translate:0 0}20%{translate:-1.6px 1px}40%{translate:1.4px -1.2px}60%{translate:-1px -1px}80%{translate:1.6px .8px}}
+@keyframes fx-glow2{from{opacity:.35;transform:scale(.98)}to{opacity:1;transform:scale(1.05)}}
+
+/* 場景與角色 SVG 內的可動部位 */
+/* 背景已改成 <img class="sc">（art/scenes.js 的 backdrop），招牌閃爍由 .lights 那一層做；SVG 裡不要再放無限動畫，Safari 會每格重畫 */
+.sc{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-touch-callout:none;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
+.a-bg,.t-scene{transform:translateZ(0)}.sc.lights{opacity:0;will-change:opacity}
+svg .eyes{transform-box:fill-box;transform-origin:50% 55%;animation:fx-blink 4.7s linear calc(var(--phase,0)*-1s) infinite}
+[data-lite] :is(svg .eyes,.a-life,.a-lights i){animation:none}
+@keyframes fx-blink{0%,94%,100%{transform:scaleY(1)}96%,97.5%{transform:scaleY(.06)}}
+/* 祖先加 .still 可整區暫停（省電、看牌譜時） */
+.still svg *{animation-play-state:paused!important}
+
+@media (prefers-reduced-motion:reduce){
+.pop-in,.slide-up{animation:fx-fade .15s linear}
+.press,.press:active:not(:disabled){transition:none;transform:none}
+.turn-ring::before,.turn-ring::after,.allin-pulse,.allin-pulse::after,svg .eyes{animation:none}
+.turn-ring::before{display:none}
+}
+@keyframes fx-fade{from{opacity:0}}
