@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as C from '../js/content.js';
+import { FIRST_HANDS } from '../js/content-learn.js'; import * as C from '../js/content.js';
 import { evaluate, parse, cardStr, catOf, CAT } from '../js/cards.js';
 import { newHand, act, legal, boardOf, potOf, rebuild } from '../js/engine.js';
 import { STYLES } from '../js/range.js';
@@ -72,16 +72,23 @@ test('教學可以用引擎重播，說明中的數字與輸贏正確', () => {
   const go = a => { assert.equal(s.toAct, a.i, JSON.stringify(a)); act(s, { t: a.t, to: a.to }); };
   const pots = {};
   for (const st of U.steps) {
-    assert.ok(['hero', 'board', 'pot', 'action', 'raise', 'review'].includes(st.target)); assert.ok(st.title && len(st.text) <= 90, `${st.id} ${len(st.text)}`);
+    assert.ok(['hero', 'board', 'pot', 'action', 'raise', 'review', 'ranks', 'showdown'].includes(st.target)); assert.ok(st.title && len(st.text) <= 90, `${st.id} ${len(st.text)}`);
     (st.before || []).forEach(go); pots[st.id] = potOf(s); assert.equal(boardOf(s).length, st.show, st.id);
     if (st.do) { assert.equal(s.toAct, U.hero); const L = legal(s), ok = ['fold', L.canCheck ? 'check' : 'call', 'raise'].filter(t => t !== st.do.t && !(t === 'fold' && L.canCheck));
       assert.deepEqual(Object.keys(st.wrong).sort(), ok.sort(), st.id); go({ i: U.hero, ...st.do }); }
     (st.after || []).forEach(go);
   }
-  assert.ok(s.done && s.showdown); assert.deepEqual([pots.cbet, pots.turn, pots.river, pots.showdown], [950, 2550, 3150, 6150]);
-  assert.equal(s.won[U.result.winner], 6150); assert.equal(s.net[0], U.result.net);
+  assert.ok(s.done && s.showdown); assert.deepEqual([pots.cbet, pots.turn, pots.river, pots.showdown], [950, 2550, 3150, 9150]);
+  assert.equal(s.won[U.result.winner], 9150); assert.equal(s.net[0], U.result.net);
   const val = i => evaluate([...U.holes[i], ...U.board]); assert.equal(CAT[catOf(val(0))], '一對'); assert.equal(CAT[catOf(val(4))], '一對'); assert.ok(val(0) > val(4)); assert.equal(cardStr(U.holes[0][0]), 'As');
   const h = { start: s.start, button: s.button, holes: s.holes, board: s.board, actions: s.actions, players: U.players.map(p => p ? CHARS[p] : { style: 'tag', level: 'mid' }) };
-  assert.equal(rebuild(h).net[0], 3150);
-  const g = reviewHand(h, 0, 1500).map(r => r.g); assert.equal(g.length, 4); g.forEach(x => assert.ok(['good', 'ok'].includes(x), g.join()));
+  assert.equal(rebuild(h).net[0], 4650);
+  const g = reviewHand(h, 0, 1500).map(r => r.g); assert.equal(g.length, 4); g.forEach(x => assert.equal(x, 'good', g.join()));
+});
+test('第一場前四手：牌不重複、劇情成立', () => {
+  assert.equal(FIRST_HANDS.length, 4);
+  for (const h of FIRST_HANDS) { const a = [...h.holes.flat(), ...h.board]; assert.equal(h.holes.length, 6); assert.equal(new Set(a).size, 17); assert.ok(a.every(c => c >= 0 && c < 52)); assert.ok(len(h.say) <= 26, h.say); }
+  const cat = (h, i) => CAT[catOf(evaluate([...h.holes[i], ...h.board]))], best = h => h.holes.map(x => evaluate([...x, ...h.board])), [p, d, v, f] = FIRST_HANDS;
+  assert.equal(cat(p, 0), '一對'); assert.equal(Math.max(...best(p)), best(p)[0]); assert.equal(cat(d, 0), '同花'); assert.equal(Math.max(...best(d)), best(d)[0]);
+  assert.equal(cat(v, 2), '一對'); assert.equal(Math.max(...best(v)), best(v)[0]); assert.ok(best(f)[0] < Math.max(...best(f)));
 });

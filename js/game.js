@@ -2,7 +2,7 @@
 export const VERSION = 1, ORDER_V = ['alley', 'rooftop', 'harbor', 'theater', 'cloud'];
 export const PTS = { good: 100, ok: 85, minor: 45, bad: 0 };
 export const xpFor = lv => 120 + (lv - 1) * 60;                    // 升到下一級所需
-export const fresh = () => ({ v: VERSION, xp: 0, seen: {}, venues: {}, back: null, skin: null, best: { combo: 0 }, stats: {}, ach: {}, drills: {}, fixed: {}, match: null, updated: 0 });
+export const fresh = () => ({ v: VERSION, xp: 0, seen: {}, venues: {}, back: null, skin: null, best: { combo: 0 }, stats: {}, ach: {}, drills: {}, fixed: {}, match: null, pending: null, updated: 0 });
 export function normalize(p) {
   const f = fresh(); if (!p || typeof p !== 'object') return f;
   for (const k of Object.keys(f)) if (p[k] !== undefined && (f[k] === null || typeof p[k] === typeof f[k])) f[k] = p[k];
@@ -64,3 +64,10 @@ export function replayReward(p, handId, j, oldG, newG) {
   p.fixed[key] = 1; const ks = Object.keys(p.fixed); if (ks.length > 3000) delete p.fixed[ks[0]];
   bump(p, 'fixed'); return { better, xp: 15, ...addXp(p, 15) };
 }
+
+// 最後一手存檔的同時就結算，結果放進 pending；結算與劇情看完才清掉，中途關掉也不會遺失
+export function close(p, m, target) {
+  if (p.pending?.match.ids.at(-1) === m.ids.at(-1) && p.pending.match.kind === m.kind && p.pending.match.venue === m.venue) return p.pending.result;
+  const result = settle(p, m, target); p.pending = { match: m, result }; return result;
+}
+export const donePending = p => { p.pending = null; };

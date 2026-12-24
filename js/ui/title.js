@@ -1,12 +1,21 @@
 // 標題畫面
 import * as G from '../game.js';
 import { titleArt, logo } from '../art/scenes.js';
+
+// 燈與招牌的光暈：[x, y, 寬, 顏色]，座標是 titleArt 的 viewBox。光是疊上去的小元素，底圖不重繪
+const GLOW = [[450, 730, 520, '#ffd98a'], [205, 610, 260, '#ffb84d'], [690, 630, 260, '#35e0c8']];
+function lights(root) {
+  const svg = root.querySelector('.a-bg>svg'), box = root.querySelector('.a-lights'), g = svg?.querySelector(':scope>g'); if (!g) return () => {};
+  box.innerHTML = GLOW.map(([, , , c], i) => `<i style="--c:${c};--d:${-i * 1.7}s"></i>`).join('');
+  const put = () => { const m = g.getScreenCTM(); if (m) [...box.children].forEach((n, i) => { const [x, y, w] = GLOW[i], s = w * m.a; n.style.cssText += `;width:${s}px;height:${s}px;left:${m.a * x + m.e - s / 2}px;top:${m.d * y + m.f - s / 2}px`; }); };
+  put(); addEventListener('resize', put); return () => removeEventListener('resize', put);
+}
 import { icon, badge, titleOf, nextStep, enter } from './shell-kit.js';
 
 const MENU = [['map', 'career', '生涯'], ['play', 'table', '自由桌'], ['drill', 'drill', '特訓場'], ['notes', 'book', '牌譜']];
 export function mount(root, ctx) {
   const { save, settings } = ctx; let amb = null, on = true;
-  root.innerHTML = `<div class="a-bg">${titleArt()}</div><canvas class="a-amb" aria-hidden="true"></canvas><div class="a-tshade"></div>
+  root.innerHTML = `<div class="a-bg">${titleArt()}</div><div class="a-lights" aria-hidden="true"></div><canvas class="a-amb" aria-hidden="true"></canvas><div class="a-tshade"></div>
     <div class="a-title"><div class="a-ttop"><button class="a-me" data-go="collection"></button><button class="a-iconbtn" data-act="mute"></button><button class="a-iconbtn" data-go="settings" aria-label="設定">${icon('gear')}</button></div>
     <h1 class="a-logo">${logo()}</h1><div class="a-tmenu"></div></div>`;
   const menu = root.querySelector('.a-tmenu'), me = root.querySelector('.a-me'), mute = root.querySelector('[data-act=mute]');
@@ -21,7 +30,7 @@ export function mount(root, ctx) {
       ? `<button class="btn primary a-go" data-act="start" data-sfx="open"><b>開始</b><small>雨下得很大，巷口有一桌牌</small></button><div class="a-tquick"><button class="btn ghost small" data-go="play">自由桌</button><button class="btn ghost small" data-go="drill">特訓場</button></div>`
       : `<button class="btn primary a-go" data-act="${fresh ? 'start' : 'next'}" data-sfx="open"><b>${fresh ? '開始生涯' : n.label}</b><small>${fresh ? '新的劇情與五個場景' : n.text}</small></button><div class="a-tgrid">${MENU.map(([s, i, t]) => `<button class="btn ghost" data-go="${s}">${icon(i)}<span>${t}</span></button>`).join('')}</div>`;
   }
-  draw(); ctx.ready.then(draw); ctx.music('title');
+  const dark = lights(root); draw(); ctx.ready.then(draw); ctx.music('title');
   import('../fx.js').then(fx => { if (on) amb = fx.ambient('title', root.querySelector('canvas')); }).catch(() => {});
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { go, act } = b.dataset;
@@ -30,13 +39,13 @@ export function mount(root, ctx) {
     if (act === 'start') return begin(ctx);
     if (act === 'next') { const n = nextStep(save); if (n.kind === 'done') return ctx.go('map', { focus: true }); b.disabled = true; await enter(ctx, n.kind, n.v); b.disabled = false; }
   });
-  return () => { on = false; amb?.stop(); };
+  return () => { on = false; amb?.stop(); dark(); };
 }
 async function begin(ctx) {
   const { STORY } = await import('../content.js');
   ctx.music('alley'); await ctx.story(STORY.prologue, { venue: 'alley' });
   ctx.save.seen.prologue = 1; ctx.persist();
   if (ctx.save.stats.tutorial) return ctx.go('map', { focus: true });
-  const learn = await ctx.confirm('你打過德州撲克嗎？\n沒打過的話，阿德會帶你走一遍，大約兩分鐘。', { ok: '第一次，教我', cancel: '我會打' });
-  ctx.go(learn ? 'tutorial' : 'map', { focus: true });
+  const learn = await ctx.confirm('你打過德州撲克嗎？\n沒打過的話，阿德會帶你走一遍，大約兩分鐘。', { ok: '第一次，教我', cancel: '我會，開打' });
+  ctx.go(learn ? 'tutorial' : 'map', learn ? {} : { start: true });
 }

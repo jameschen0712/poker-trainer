@@ -4,8 +4,9 @@
 import { rebuild } from './engine.js';
 import { fresh, normalize, ORDER_V } from './game.js';
 
-let db = null, lsOk = true; const mem = new Map();
-export const status = () => ({ hands: !!db, save: lsOk, ok: !!db && lsOk });
+let db = null, lsOk = true, full = false; const mem = new Map();
+export const status = () => ({ hands: !!db, save: lsOk, ok: !!db && lsOk && !full, full });      // full＝空間滿了；其餘不 ok 多半是無痕模式
+export const isFull = e => /quota/i.test(e?.name || '') || e?.code === 22;
 
 // ---------- 手牌 ----------
 const connect = () => new Promise((ok, no) => {
@@ -26,7 +27,7 @@ export async function open() {
 }
 const tx = (mode, f) => new Promise((ok, no) => {
   const t = db.transaction('hands', mode), q = f(t.objectStore('hands'));
-  t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(t.error);
+  t.oncomplete = () => { if (mode === 'readwrite') full = false; ok(q?.result); }; t.onerror = t.onabort = () => { if (isFull(t.error)) full = true; no(t.error); };
 });
 // iOS 會在背景關掉連線：失敗時重連一次再試
 async function run(mode, f) { if (!db) await reopen(); try { return await tx(mode, f); } catch { await reopen(); return tx(mode, f); } }
@@ -38,11 +39,13 @@ export const clear = async () => { mem.clear(); if (everOpen) await run('readwri
 
 // ---------- localStorage ----------
 const read = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); lsOk = true; } catch { lsOk = false; } return lsOk; };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); lsOk = true; } catch (e) { lsOk = false; if (isFull(e)) full = true; } return lsOk; };
+
+const copy = x => JSON.parse(JSON.stringify(x));
 
 // ---------- 設定（沿用舊鍵 poker-settings，舊格式自動轉換） ----------
 const KEY = 'poker-settings';
-export const DEFAULTS = { music: .6, sfx: .9, speed: 'normal', fastFold: true, reveal: true, hints: true, back: 'wave', skin: null, freeSeats: ['ade', 'xiaowen', 'prof', 'lili', 'akai'], backup: 0 };
+export const DEFAULTS = { music: .6, sfx: .9, speed: 'normal', fastFold: true, reveal: true, hints: true, autoReview: false, back: 'wave', skin: null, freeSeats: ['ade', 'xiaowen', 'prof', 'lili', 'akai'], backup: 0 };
 const CIDS = ['ade', 'xiaowen', 'laozhou', 'kiki', 'akai', 'lili', 'prof', 'bear', 'landlady', 'captain', 'jing', 'magician', 'queen'];
 const unit = (v, d) => typeof v === 'number' && v >= 0 && v <= 1 ? v : d;
 export function cleanSettings(o) {
@@ -50,21 +53,28 @@ export function cleanSettings(o) {
   if (s.v !== 2) { if (typeof s.fast === 'boolean') s.fastFold = s.fast; if (typeof s.tags === 'boolean') s.hints = s.tags; if (s.speed === 'slow') s.speed = 'normal'; }
   const bool = k => typeof s[k] === 'boolean' ? s[k] : d[k], word = v => typeof v === 'string' && /^[a-z]{1,16}$/.test(v);
   const seats = Array.isArray(s.freeSeats) && s.freeSeats.length === 5 && s.freeSeats.every(x => CIDS.includes(x)) && new Set(s.freeSeats).size === 5 ? [...s.freeSeats] : [...d.freeSeats];
-  return { v: 2, music: unit(s.music, d.music), sfx: unit(s.sfx, d.sfx), speed: ['normal', 'fast', 'turbo'].includes(s.speed) ? s.speed : d.speed, fastFold: bool('fastFold'), reveal: bool('reveal'), hints: bool('hints'),
+  return { v: 2, music: unit(s.music, d.music), sfx: unit(s.sfx, d.sfx), speed: ['normal', 'fast', 'turbo'].includes(s.speed) ? s.speed : d.speed, fastFold: bool('fastFold'), reveal: bool('reveal'), hints: bool('hints'), autoReview: bool('autoReview'),
     back: word(s.back) ? s.back : d.back, skin: word(s.skin) ? s.skin : null, freeSeats: seats, backup: s.backup >= 0 ? +s.backup || 0 : 0,
     ...(s.keepMusic !== undefined && { keepMusic: unit(s.keepMusic, d.music), keepSfx: unit(s.keepSfx, d.sfx) }) };
 }
-export const loadSettings = () => cleanSettings(read(KEY));
-export const saveSettings = s => write(KEY, { ...s, v: 2 });
+let setBase = null;
+export const loadSettings = () => { const s = cleanSettings(read(KEY)); setBase = copy(s); return s; };
+/** 三方合併：這個分頁沒改過的欄位，一律以存檔裡的為準（直接改在 s 上） */
+export function pullSettings(s) {
+  const raw = read(KEY); if (!raw) return; const now = cleanSettings(raw), J = JSON.stringify;
+  for (const k of new Set([...Object.keys(now), ...Object.keys(s)])) if (J(s[k]) === J(setBase?.[k])) { if (now[k] === undefined) delete s[k]; else s[k] = now[k]; }
+  setBase = copy(now);
+}
+export function saveSettings(s) { pullSettings(s); const ok = write(KEY, { ...s, v: 2 }); setBase = copy(s); return ok; }
 
 // ---------- 進度 ----------
-const SAVE = 'poker-save', copy = x => JSON.parse(JSON.stringify(x)), obj = x => x && typeof x === 'object' && !Array.isArray(x);
+const SAVE = 'poker-save', obj = x => x && typeof x === 'object' && !Array.isArray(x);
 const PEAK = /^(combo|drillCombo|starsTotal|bosses|level|stars|best|max.*|first.*)$/;   // 取最大值，其他數字是累加
 let base = null, epoch = null;
 export function merge(b, mine, theirs, key = '') {
   const same = (x, y) => x === y || JSON.stringify(x) === JSON.stringify(y);
   if (same(mine, theirs) || same(mine, b)) return theirs; if (same(theirs, b)) return mine;
-  if (key === 'match') return mine;
+  if (key === 'match' || key === 'pending') return mine;
   if (typeof mine === 'number' && typeof theirs === 'number') return PEAK.test(key) || typeof b !== 'number' && b !== undefined || mine > 1e11 ? Math.max(mine, theirs) : Math.max(0, theirs + mine - (b || 0));
   if (typeof mine === 'boolean') return mine || !!theirs;
   if (obj(mine) && obj(theirs)) { const o = {}; for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) { const v = merge(obj(b) ? b[k] : undefined, mine[k], theirs[k], k); if (v !== undefined) o[k] = v; } return o; }
@@ -90,14 +100,14 @@ export function pull(p) {
   const theirs = normalize(w.save);
   if (w.epoch !== epoch) { epoch = w.epoch; replace(p, theirs); base = copy(theirs); return 'reset'; }
   if (theirs.updated === base?.updated) return '';
-  const m = p.match, was = JSON.stringify(m); replace(p, normalize(merge(base, copy(p), theirs)));
-  if (m && JSON.stringify(p.match) === was) p.match = m;      // 牌桌手上握著同一個 match 物件，不能換掉
+  const keep = ['match', 'pending'].map(k => [k, p[k], JSON.stringify(p[k])]); replace(p, normalize(merge(base, copy(p), theirs)));
+  for (const [k, o, was] of keep) if (o && JSON.stringify(p[k]) === was) p[k] = o;      // 牌桌手上握著同一個物件，不能換掉
   base = copy(theirs); return 'merged';
 }
 export function saveSave(p) { pull(p); p.updated = Math.max(Date.now(), (base?.updated || 0) + 1); const ok = write(SAVE, { epoch, save: p }); base = copy(p); return ok; }
 /** 整份換掉（刪除紀錄、還原備份），其他分頁會跟著換 */
-export function resetSave(p, q = fresh()) { epoch = newEpoch(); replace(p, normalize(copy(q))); p.updated = Date.now(); base = copy(p); return write(SAVE, { epoch, save: p }); }
-export const onOtherTab = f => addEventListener('storage', e => { if (e.key === SAVE) f(); });
+export function resetSave(p, q = fresh()) { try { localStorage.removeItem('poker-free-hand'); } catch { /* 無痕模式 */ } epoch = newEpoch(); replace(p, normalize(copy(q))); p.updated = Date.now(); base = copy(p); return write(SAVE, { epoch, save: p }); }
+export const onOtherTab = f => addEventListener('storage', e => { if (e.key === SAVE || e.key === KEY) f(e.key === SAVE); });
 
 // ---------- 匯入（檔案內容一律不信任，只挑認得的欄位重組） ----------
 const text = (v, n) => typeof v === 'string' ? v.slice(0, n).replace(/[<>&"'`\\]/g, c => ({ '<': '＜', '>': '＞', '&': '＆' }[c] || '')).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '') : '';
@@ -132,7 +142,7 @@ function deep(v, d = 0) {
   return null;
 }
 export function cleanSave(p) {
-  if (!obj(p)) return null; const q = normalize(deep(p)); q.match = null; q.xp = Math.min(q.xp, 1e6);
+  if (!obj(p)) return null; const q = normalize(deep(p)); q.match = null; q.pending = null; q.xp = Math.min(q.xp, 1e6);
   const num = o => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'number' && v >= 0)); q.stats = num(q.stats); q.best = { combo: 0, ...num(q.best) }; q.ach = num(q.ach);
   q.venues = Object.fromEntries(ORDER_V.filter(id => obj(q.venues[id])).map(id => { const v = q.venues[id], N = (k, m) => int(v[k], 0, m) ? v[k] : 0; return [id, { stars: N('stars', 3), best: N('best', 100), plays: N('plays', 1e6), boss: v.boss === true, bossTries: N('bossTries', 1e6), ...Object.fromEntries(['got0', 'got1', 'got2'].filter(k => v[k] === true).map(k => [k, true])) }]; }));
   return q;

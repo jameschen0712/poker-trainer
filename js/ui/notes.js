@@ -36,7 +36,7 @@ export function reviewCards(h, ctx, { onReplay } = {}) {
     const box = t.closest('.n-rcard'), r = rev.find(x => x.k === +box?.dataset.k); if (!r) return;
     if (t.dataset.do === 'fold') { const on = box.classList.toggle('open'); t.setAttribute('aria-expanded', on); fill(box, h, r, rich, onReplay); if (!on && job?.box === box) stopJob(); }
     else if (t.dataset.do === 'replay') { if (t.disabled) return; t.disabled = true; setTimeout(() => { t.disabled = false; }, 800); stopJob(); onReplay?.(h, r.k); }
-    else if (t.dataset.do === 'cmp') runCompare(box, h, r);
+    else if (t.dataset.do === 'cmp') runCompare(box, h, r, ctx);
     else if (t.dataset.do === 'stop') stopJob();
   });
   root.querySelectorAll('.n-rcard.open').forEach(b => fill(b, h, rev.find(x => x.k === +b.dataset.k), rich, onReplay));
@@ -70,7 +70,7 @@ function plans(h, r) {
   if (o.length < 3 && L.canRaise) add({ t: 'raise', to: fit(L.toCall ? L.minTo * 1.4 : pot * .5) });
   return { o, text: x => actText({ toCall: L.toCall, curBet: s.curBet, allin: x.t === 'raise' && x.to === L.maxTo, to: x.to, t: x.t }) };
 }
-async function runCompare(box, h, r) {
+async function runCompare(box, h, r, ctx) {
   if (job?.box === box) return;
   stopJob();
   const out = box.querySelector('.n-cmp'), b = box.querySelector('[data-do=cmp]'), N = 300, p = safe(() => plans(h, r));
@@ -92,7 +92,7 @@ async function runCompare(box, h, r) {
     if (job === me) { job = null; b.disabled = false; out.innerHTML = e === me ? '' : '<p class="n-hint">模擬沒有成功，再按一次試試。</p>'; }
     return;
   }
-  job = null; b.disabled = false; b.querySelector('span').textContent = '再模擬一次';
+  job = null; b.disabled = false; b.querySelector('span').textContent = '再模擬一次'; ctx.bump('compares'); ctx.persist();
   const top = [...res].sort((x, y) => y.ev - x.ev), close = top[1] && top[0].ev - top[1].ev < Math.hypot(top[0].err, top[1].err) * .8;
   const lo = Math.min(0, ...top.map(x => x.ev - x.err)), hi = Math.max(0, ...top.map(x => x.ev + x.err)), W = hi - lo || 1, X = v => (v - lo) / W * 100;
   out.innerHTML = `<h4 class="n-sub">平均能贏多少</h4><div class="n-evs">${top.map((x, i) => {

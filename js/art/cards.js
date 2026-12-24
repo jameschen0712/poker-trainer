@@ -238,11 +238,11 @@ export const BACKS = [
   { id: 'wave', name: '海浪', unlockLevel: 1, colors: ['#1f3f7a', '#35c9b8', '#fff3dc'] },
   { id: 'grille', name: '鐵窗花', unlockLevel: 2, colors: ['#1c6b57', '#ffd27a', '#fff3dc'] },
   { id: 'neon', name: '霓虹巷', unlockLevel: 4, colors: ['#1a1636', '#ff4f8b', '#35e0d0'] },
-  { id: 'koi', name: '錦鯉', unlockLevel: 6, colors: ['#c8324a', '#fff3dc', '#ffb84d'] },
+  { id: 'koi', name: '錦鯉', unlockLevel: 5, colors: ['#c8324a', '#fff3dc', '#ffb84d'] },
   { id: 'bamboo', name: '麻將竹', unlockLevel: 8, colors: ['#17855a', '#fff3dc', '#df2840'] },
-  { id: 'tile', name: '老花磚', unlockLevel: 11, colors: ['#e8783c', '#2a7f8c', '#fff3dc'] },
-  { id: 'lantern', name: '燈籠祭', unlockLevel: 14, colors: ['#7a1a38', '#ff5a4e', '#ffc14a'] },
-  { id: 'queen', name: '夜后', unlockLevel: 18, colors: ['#2a1746', '#e8b64c', '#b58cff'] }
+  { id: 'tile', name: '老花磚', unlockLevel: 10, colors: ['#e8783c', '#2a7f8c', '#fff3dc'] },
+  { id: 'lantern', name: '燈籠祭', unlockLevel: 13, colors: ['#7a1a38', '#ff5a4e', '#ffc14a'] },
+  { id: 'queen', name: '夜后', unlockLevel: 16, colors: ['#2a1746', '#e8b64c', '#b58cff'] }
 ];
 const twin = s => s + g('rotate(180 50 70)', s);
 const lines = (d, c, w) => ln(d, c, w, 'stroke-linecap="round" stroke-linejoin="round"');
@@ -308,13 +308,13 @@ export const cardBack = id => backOf(ART[id] ? id : 'wave');
 /* ---------- 桌布 ---------- */
 export const SKINS = [
   { id: 'classic', name: '經典綠呢', unlockLevel: 1, colors: ['#1c6b57', '#114438', '#ffb84d'] },
-  { id: 'alley', name: '巷口紅桌', unlockLevel: 3, colors: ['#b8343c', '#6e1a2c', '#ffb84d'] },
-  { id: 'rooftop', name: '頂樓夜風', unlockLevel: 5, colors: ['#33408c', '#1b2252', '#ffd27a'] },
-  { id: 'harbor', name: '港邊帆布', unlockLevel: 7, colors: ['#1f7f86', '#0f4650', '#ff8a5c'] },
-  { id: 'theater', name: '絨幕酒紅', unlockLevel: 9, colors: ['#7d1f3c', '#451026', '#e8b64c'] },
-  { id: 'cloud', name: '雲頂紫金', unlockLevel: 12, colors: ['#4a2d82', '#281650', '#e8b64c'] },
-  { id: 'jade', name: '翡翠檯', unlockLevel: 15, colors: ['#2fa07a', '#14604c', '#d8f5d0'] },
-  { id: 'ink', name: '水墨夜', unlockLevel: 20, colors: ['#2b2e3a', '#14161f', '#fff3dc'] }
+  { id: 'alley', name: '巷口紅桌', unlockLevel: 1, boss: 'alley', colors: ['#b8343c', '#6e1a2c', '#ffb84d'] },
+  { id: 'rooftop', name: '頂樓夜風', unlockLevel: 1, boss: 'rooftop', colors: ['#33408c', '#1b2252', '#ffd27a'] },
+  { id: 'harbor', name: '港邊帆布', unlockLevel: 1, boss: 'harbor', colors: ['#1f7f86', '#0f4650', '#ff8a5c'] },
+  { id: 'theater', name: '絨幕酒紅', unlockLevel: 1, boss: 'theater', colors: ['#7d1f3c', '#451026', '#e8b64c'] },
+  { id: 'cloud', name: '雲頂紫金', unlockLevel: 1, boss: 'cloud', colors: ['#4a2d82', '#281650', '#e8b64c'] },
+  { id: 'jade', name: '翡翠檯', unlockLevel: 3, colors: ['#2fa07a', '#14604c', '#d8f5d0'] },
+  { id: 'ink', name: '水墨夜', unlockLevel: 6, colors: ['#2b2e3a', '#14161f', '#fff3dc'] }
 ];
 
 /* ---------- 籌碼 ---------- */

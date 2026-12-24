@@ -1,14 +1,29 @@
-# 撲克練習室
+# 河牌夜
 
-單人德州撲克練習：6 人桌、100BB、對手由電腦扮演，全部在瀏覽器裡執行，不需要伺服器。
+德州撲克單人遊戲：從巷口快炒店一路打到雲頂廳，每一手都告訴你哪裡可以打得更好。純虛擬籌碼，不能儲值、不能換錢。原名「撲克練習室」，舊紀錄可以直接沿用。
 
-- `js/engine.js` 牌局規則（不依賴瀏覽器）
-- `js/range.js` 起手牌強度、對手範圍估計、勝率
-- `js/bot.js` 電腦對手
-- `js/review.js` 檢討與打法比較
-- `js/store.js` 手牌紀錄（IndexedDB）
-- `js/ui.js` 介面
+全部在瀏覽器裡執行：純 ES modules，沒有建置步驟、外部依賴或伺服器。美術是程式畫的 SVG／Canvas，聲音用 WebAudio 合成。
 
-執行測試：`npm test`　大量模擬：`node tools/sim.mjs 5000`　本機開啟：`npm start`
+## 執行
+
+- 本機開啟：`npm start`，測試：`npm test`
+- 部署前最後一步：`node tools/stamp.mjs`。它依檔案內容算出版本碼寫進 `index.html`，更新後不會新舊模組混用。之後再改檔就要重跑；`--check` 只檢查，`--clear` 清掉。
+
+## 架構
+
+| 位置 | 內容 |
+|---|---|
+| `js/engine.js` `cards.js` `table.js` | 牌局規則、牌型大小、發牌（不依賴瀏覽器） |
+| `js/range.js` `order.js` `bot.js` | 起手牌與範圍估計、電腦對手 |
+| `js/review.js` `coach.js` `drills.js` | 檢討與打法比較、弱點報告、特訓題目 |
+| `js/game.js` | 進度規則：經驗值、決策分、星數、解鎖 |
+| `js/store.js` | 存檔、多分頁合併、備份匯入驗證 |
+| `js/content*.js` | 場景、角色、台詞、劇情、成就、教學、術語 |
+| `js/art/` `js/fx.js` `js/audio*.js` | 美術、動畫特效、音樂音效 |
+| `js/ui/app.js` | 進入點、路由、各畫面共用的 `ctx`（說明在檔頭） |
+| `js/ui/*.js` | 各畫面：標題、地圖、牌桌、教學、結算、牌譜、特訓、收藏、設定 |
+| `docs/` | 規格 |
+
+手牌存在瀏覽器的 IndexedDB，進度與設定存在 localStorage。清除瀏覽器資料會一起刪掉，也不會跨裝置同步，請用設定裡的匯出備份。
 
 檢討依勝率、底池賠率和簡化的起手牌範圍判斷，不是 GTO solver 的精確解。

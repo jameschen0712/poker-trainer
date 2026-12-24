@@ -27,6 +27,15 @@ export const HAND_RANKS = [
   ['高牌', 'High Card', 'As Qh 9d 6c 3s', '什麼都沒湊到，比最大的那張。'],
 ].map(([name, en, cards, desc]) => ({ name, en, cards: parse(cards), desc }));
 
+/* 第一場前四手：排好的牌（座位順序＝巷口陣容：你、阿德、小雯、老周、Kiki、阿凱；莊家依序 0..3）。
+   只決定牌面，對手照自己的習慣打。say 是阿德開場的一句話。 */
+export const FIRST_HANDS = [
+  { id: 'pair', holes: ['Qh Qd', '9c 4s', 'Jc Td', '8h 7h', '6c 2h', 'Ac 5d'], board: 'Js 7d 3c 9h 2s', say: '一對 Q，很大。先加注，讓想看牌的人付錢。' },
+  { id: 'draw', holes: ['Ah Th', 'Ks Qd', '8s 8d', '9c 7c', '5d 3c', 'Jc 4s'], board: 'Kh 6h 2c 4h 9s', say: '同花色又帶 A，加注進場，有機會湊成同花。' },
+  { id: 'value', holes: ['As Kc', '9d 5s', 'Ac 7d', 'Qh 6s', 'Jh 3d', 'Ts 8h'], board: 'Ad 8d 4c Jd 5h', say: '小雯什麼都愛跟。中了對子，就一路下注。' },
+  { id: 'fold', holes: ['Kd 8c', 'Ah Qs', 'Jd 9d', 'Kh Kc', 'As Ac', 'Tc 9s'], board: 'Ks 5h 2d 7s 3c', say: '只有 K 好看，位置又最早。丟掉不丟臉。' },
+].map(h => ({ ...h, holes: h.holes.map(parse), board: parse(h.board) }));
+
 /* 互動教學：一手固定的牌。用 newHand({stacks,button,holes,board}) 開局，照順序走 steps。
    每步：先依序執行 before（對手動作 {i,t,to?}），再顯示 title/text 並高亮 target；
    有 do 就只接受該動作（按錯顯示 wrong，加注量鎖定為 do.to），沒有 do 就按「下一步」；完成後執行 after。
@@ -35,22 +44,23 @@ export const TUTORIAL = {
   hero: 0, button: 0, stacks: [10000, 10000, 10000, 10000, 10000, 10000],
   players: [null, 'kiki', 'akai', 'ade', 'xiaowen', 'laozhou'],
   holes: ['As Kd', 'Qd 7s', '9s 6d', '9c 4d', 'Kc Js', 'Td 4h'].map(parse), board: parse('Kh 8c 3s 5d 2h'),
-  intro: '一手牌，九個步驟。跟著走一遍，你就會打了。', outro: '會了！接下來每一手，都先看牌，不用急。',
-  result: { winner: 0, net: 3150, villain: 4 },
+  intro: '一手牌，十個步驟。跟著走一遍，你就會打了。', outro: '會了！接下來每一手，都先看牌，不用急。',
+  result: { winner: 0, net: 4650, villain: 4 },
   steps: [
-    { id: 'hole', target: 'hero', show: 0, title: '這是你的底牌', text: '每人兩張，只有自己看得到。你拿到 A 和 K，是很強的起手牌。目標：用底牌加上桌面的五張公牌，湊出最好的五張。' },
-    { id: 'blinds', target: 'pot', show: 0, title: '底池裡已經有籌碼', text: '每手牌由兩個人先放「小盲」和「大盲」，大家才有東西可以爭。大盲簡稱 BB，也是計算籌碼的單位：100 籌碼就是 1BB。' },
-    { id: 'preflop', target: 'raise', show: 0, before: [{ i: 3, t: 'fold' }, { i: 4, t: 'call' }, { i: 5, t: 'fold' }], do: { t: 'raise', to: 400 }, title: '好牌就加注', text: '阿德和老周棄牌，小雯跟了 1BB。輪到你，可以棄牌、跟注或加注。牌這麼好，加注到 4BB，讓想看牌的人多付一點。',
+    { id: 'hole', target: 'hero', show: 0, title: '這是你的底牌', text: '每人兩張，只有自己看得到。A 和 K 是很強的起手牌。目標是搭配桌上五張公牌，湊出最大的五張。' },
+    { id: 'ranks', target: 'ranks', show: 0, title: '牌型大小', text: '由上往下，從最大排到最小。不用現在背，打牌時按右上角的「牌型」，隨時都能看。' },
+    { id: 'blinds', target: 'pot', show: 0, title: '畫面上的數字都是 BB', text: '每手由兩個人先放「小盲」0.5 和「大盲」1，大家才有東西可以爭。BB 就是「幾個大盲」，你有 100BB。' },
+    { id: 'preflop', target: 'raise', show: 0, before: [{ i: 3, t: 'fold' }, { i: 4, t: 'call' }, { i: 5, t: 'fold' }], do: { t: 'raise', to: 400 }, title: '好牌就加注', text: '兩家棄牌，小雯跟了 1BB。你的牌很好，加注到 4BB，讓想看牌的人多付一點。',
       wrong: { fold: '等等，這麼好的牌先別丟。', call: '跟注也行，但好牌加注更好。按加注。' }, after: [{ i: 1, t: 'fold' }, { i: 2, t: 'fold' }, { i: 4, t: 'call' }] },
-    { id: 'flop', target: 'board', show: 3, before: [{ i: 4, t: 'check' }], title: '翻牌：三張公牌', text: '公牌大家共用。桌上有 K，你手上也有 K，湊成一對，而且旁邊帶著最大的 A。小雯選擇過牌，意思是先不下注，把機會讓給你。' },
-    { id: 'cbet', target: 'raise', show: 3, do: { t: 'raise', to: 500 }, title: '領先就下注', text: '底池有 9.5BB。下注 5BB，大約一半，比你差的牌也願意跟。這種「有好牌、想被跟」的下注，叫價值下注。',
+    { id: 'flop', target: 'board', show: 3, before: [{ i: 4, t: 'check' }], title: '翻牌：三張公牌', text: '公牌大家共用。桌上有 K，你手上也有 K，湊成一對，還帶著最大的 A。小雯過牌，先不下注，把機會讓給你。' },
+    { id: 'cbet', target: 'raise', show: 3, do: { t: 'raise', to: 500 }, title: '領先就下注', text: '下注 5BB，大約半個底池，比你差的牌也願意跟。這叫價值下注。',
       wrong: { check: '過牌會讓對手免費看下一張。你領先，下注吧。' }, after: [{ i: 4, t: 'call' }] },
-    { id: 'turn', target: 'action', show: 4, before: [{ i: 4, t: 'raise', to: 600 }], do: { t: 'call' }, title: '轉牌：換她下注', text: '第四張是 5，沒什麼變化。小雯下注 6BB，底池變成 25.5BB。付 6BB 去爭這些，只要約 19% 勝率就划算。你有一對 K 帶 A，跟注。',
+    { id: 'turn', target: 'action', show: 4, before: [{ i: 4, t: 'raise', to: 600 }], do: { t: 'call' }, title: '轉牌：換她下注', text: '小雯下注 6BB，底池 25.5BB。付 6 去爭這些，約 19% 勝率就划算。你有一對 K，跟注。',
       wrong: { fold: '只要約 19% 勝率就夠，你的牌好太多了。跟注。', raise: '加注也可以，不過這次先練跟注。' } },
-    { id: 'river', target: 'raise', show: 5, before: [{ i: 4, t: 'check' }], do: { t: 'raise', to: 1500 }, title: '河牌：最後一張', text: '第五張是 2，公牌到齊了。小雯過牌。她什麼都愛跟，手上很可能有比較小的一對。底池 31.5BB，下注 15BB，再收一次。',
+    { id: 'river', target: 'raise', show: 5, before: [{ i: 4, t: 'check' }], do: { t: 'raise', to: 3000 }, title: '河牌：最後一張', text: '小雯什麼都愛跟，多半有小一點的對子。底池 31.5BB，這次下大一點：30BB。',
       wrong: { check: '這是最後一次下注機會。好牌要收錢，下注吧。' }, after: [{ i: 4, t: 'call' }] },
-    { id: 'showdown', target: 'board', show: 5, title: '攤牌：比大小', text: '小雯有 K 和 J，跟你一樣是一對 K。一樣大就比旁邊的牌，你的 A 贏過她的 J。那張 A 叫「踢腳」。底池 61.5BB 歸你！' },
-    { id: 'review', target: 'review', show: 5, title: '最重要的一步：檢討', text: '每手打完都能看檢討。它只看你當時的決定好不好，不看輸贏。打對了也可能會輸，打錯了也可能會贏，長期下來，好決定會站在你這邊。' },
+    { id: 'showdown', target: 'showdown', show: 5, title: '攤牌：比大小', text: '你們都是一對 K。一樣大就比旁邊的牌：你的 A 贏過她的 J，那張 A 叫「踢腳」。91.5BB 的底池歸你！' },
+    { id: 'review', target: 'review', show: 5, title: '最重要的一步：檢討', text: '每手打完都能看檢討。它只看決定好不好，不看輸贏。打對也可能輸，長期下來，好決定會站在你這邊。' },
   ],
 };
 

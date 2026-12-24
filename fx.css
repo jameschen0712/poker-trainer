@@ -28,7 +28,7 @@
 .fx-banner{position:absolute;inset:0;z-index:var(--fx-z-banner);display:grid;place-items:center;font-family:var(--fx-font);--bh:clamp(130px,42vw,230px)}
 .fx-banner>*{grid-area:1/1}
 .fx-dim,.fx-flash,.fx-lines,.fx-rays{position:absolute;inset:0}
-.fx-dim{background:#0d0c18;opacity:0}.fx-flash{background:#fff;opacity:0}
+.fx-dim{background:#0d0c18;opacity:0}.fx-flash{background:#ffd9a0;opacity:0}
 .fx-lines svg,.fx-rays svg{width:100%;height:100%;display:block;overflow:visible}.fx-lines,.fx-rays{opacity:0}
 .fx-band{position:absolute;left:-12%;right:-12%;top:calc(50% - var(--bh)/2);height:var(--bh);will-change:transform}
 .fx-band svg{width:100%;height:100%;display:block;overflow:visible}

@@ -2,6 +2,7 @@
 import * as G from '../game.js';
 import { VENUES, CHARS, TITLES } from '../content.js';
 import { icon, badge } from '../art/cards.js';
+import { thumb } from '../art/scenes.js';
 export { icon, badge, VENUES, CHARS };
 export const venueOf = id => VENUES.find(v => v.id === id) || VENUES[0];
 export const titleOf = lv => TITLES[Math.min(TITLES.length, lv) - 1]?.name || TITLES[0].name;
@@ -10,10 +11,16 @@ export const signed = x => (x > 0 ? '+' : x < 0 ? '−' : '') + num(Math.abs(x))
 export const met = (save, id) => !!save.seen['c.' + id];
 export const stars = (n, cls = '') => `<span class="a-stars ${cls}" role="img" aria-label="${n} 顆星，最多 3 顆">${[0, 1, 2].map(i => `<i class="${i < n ? 'on' : ''}">${icon(i < n ? 'star' : 'starEmpty')}</i>`).join('')}</span>`;
 
-/** 生涯的下一步。kind：resume 續玩｜match 打場次｜boss 挑戰魔王｜done 全破 */
+// 縮圖轉成單張圖片：捲動與疊上去的燈光動畫都不會引發整張 SVG 重繪
+const pics = {};
+export const picUrl = id => pics[id] ||= URL.createObjectURL(new Blob([thumb(id)], { type: 'image/svg+xml' }));
+export const pic = id => `<img src="${picUrl(id)}" alt="" draggable="false">`;
+
+/** 生涯的下一步。kind：pending 有結算沒看｜resume 續玩｜match 打場次｜boss 挑戰魔王｜done 全破 */
 export function nextStep(save) {
-  const m = save.match;
-  if (m && !m.over) { const v = venueOf(m.venue); return { kind: 'resume', v, label: '繼續這一場', text: `${v.name}・${m.kind === 'boss' ? `單挑${CHARS[v.boss].name}` : '場次'}，第 ${Math.min(m.played + 1, m.hands)} 手，共 ${m.hands} 手` }; }
+  const m = save.match, p = save.pending?.match || (m?.over ? m : null);
+  if (p) { const v = venueOf(p.venue); return { kind: 'pending', v, label: '看結算', text: `${v.name}・${p.kind === 'boss' ? `單挑${CHARS[v.boss].name}` : '場次'}打完了，結果還沒看` }; }
+  if (m) { const v = venueOf(m.venue); return { kind: 'resume', v, label: '繼續這一場', text: `${v.name}・${m.kind === 'boss' ? `單挑${CHARS[v.boss].name}` : '場次'}，第 ${Math.min(m.played + 1, m.hands)} 手，共 ${m.hands} 手` }; }
   const id = G.ORDER_V.find(x => !G.venue(save, x).boss);
   if (!id) { const less = G.ORDER_V.find(x => G.venue(save, x).stars < 3); return { kind: 'done', v: venueOf(less || 'cloud'), label: '再打一晚', text: less ? `${venueOf(less).name}還差幾顆星就滿了` : '五個場景全部三星，隨你坐哪一桌' }; }
   const v = venueOf(id), s = G.venue(save, id), b = CHARS[v.boss].name;
@@ -23,6 +30,7 @@ export function nextStep(save) {
 /** 進牌局：先處理沒打完的場次、第一次的劇情，再上桌 */
 export async function enter(ctx, kind, v) {
   const m = ctx.save.match;
+  if (kind === 'pending' || ctx.save.pending) return ctx.go('result');
   if (kind === 'resume') return ctx.go('play', { mode: 'resume' });
   if (m && !m.over) {
     if (!await ctx.confirm(`${venueOf(m.venue).name}還有一場打到第 ${Math.min(m.played + 1, m.hands)} 手。\n開新的一場，那一場就不算了。`, { ok: '開新的', cancel: '先不要' })) return;

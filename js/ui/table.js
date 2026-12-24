@@ -1,12 +1,13 @@
 // 牌桌主畫面：free / match / boss / resume / replay。
 // 原則：牌局（S）永遠先同步走完規則並存檔，動畫只是把結果演出來；動畫壞掉、被跳過或逾時，都用 snap(S) 對齊真相後繼續。
-import { act, legal, potOf, effPot, posOf, rebuild } from '../engine.js';
+import { act, legal, potOf, effPot, posOf, rebuild, newHand } from '../engine.js';
 import { evaluate, catOf, CAT, RANKS, rnd } from '../cards.js';
 import { decide, facingAllin } from '../bot.js';
 import { judge } from '../review.js';
 import { strengthOf } from '../range.js';
 import { deal, record, secure } from '../table.js';
 import { VENUES, CHARS, LINEUPS, LINES } from '../content.js';
+import { FIRST_HANDS } from '../content-learn.js';
 import * as G from '../game.js';
 import * as fx from '../fx.js';
 import { tension } from '../audio.js';
@@ -23,15 +24,15 @@ export const seatOf = id => { const c = CHARS[id] || CHARS.ade; return { name: c
 export const PACE = { normal: { think: 620, gap: 1, fx: true }, fast: { think: 230, gap: .5, fx: true }, turbo: { think: 25, gap: .08, fx: false } };
 
 // ───── 快照：由牌局算出「現在畫面該長什麼樣子」 ─────
-export function snap(S, { all = false } = {}) {
+export function snap(S) {
   const n = S.done && !S.showdown ? [0, 3, 4, 5][S.street] : S.done ? 5 : [0, 3, 4, 5][S.street];
   const said = S.P.map((p, i) => {
-    if (p.folded) return i ? '棄牌' : ''; if (S.done) return S.showdown ? CAT[catOf(evaluate([...S.holes[i], ...S.board]))] : '';
+    if (p.folded) return i ? '棄牌' : ''; if (S.done) return S.showdown && i ? CAT[catOf(evaluate([...S.holes[i], ...S.board]))] : '';
     if (p.allin) return i ? '全下' : ''; const a = S.actions.findLast(x => x.i === i); return a && a.street === S.street && (i || a.t === 'check') ? sayAct(a) : '';
   });
   const win = S.done ? S.won.map((w, i) => w - S.back[i] > 0) : [];
-  return { board: S.board, holes: S.holes, n, pot: potOf(S), bet: S.P.map(p => S.done ? 0 : p.bet), stack: S.P.map(p => p.stack), folded: S.P.map(p => p.folded), allin: S.P.map((p, i) => !S.done && (p.allin || S.actions.some(a => a.i === i && a.allin && a.t === 'raise'))),
-    toAct: S.toAct, button: S.button, up: S.P.map((p, i) => i === 0 || (S.done && ((S.showdown && !p.folded) || all))), said, tone: S.P.map((p, i) => win[i] ? 'gold' : p.folded ? 'dim' : ''), win, eq: [], dealt: true,
+  return { board: S.board, holes: S.holes, n, pot: S.done ? 0 : potOf(S), bet: S.P.map(p => S.done ? 0 : p.bet), stack: S.P.map(p => p.stack), folded: S.P.map(p => p.folded), allin: S.P.map((p, i) => !S.done && (p.allin || S.actions.some(a => a.i === i && a.allin && a.t === 'raise'))),
+    toAct: S.toAct, button: S.button, up: S.P.map((p, i) => i === 0 || (S.done && S.showdown && !p.folded)), said, tone: S.P.map((p, i) => win[i] ? 'gold' : p.folded ? 'dim' : ''), win, eq: [], dealt: true,
     hot: S.done && S.showdown ? hotCards(S, win) : null };
 }
 const sayAct = a => a.t === 'fold' ? '棄牌' : a.allin ? '全下' : { check: '過牌', call: '跟注', raise: a.curBet ? '加注' : '下注' }[a.t];
@@ -51,10 +52,14 @@ export function runEq(holes, live, board, iters = 500) {
   }
   return w;
 }
+// 自己目前的牌型。公牌自己就湊成的（大家都有）要講清楚，不能說成是你的
+const core = v => { const c = catOf(v), r = v % (1 << 20); return c * 2 ** 21 + (c === 1 || c === 3 ? r >> 16 : c === 2 || c === 7 ? r >> 4 : r); };
 export function madeText(S) {
   const b = S.board.slice(0, [0, 3, 4, 5][S.street]), h = S.holes[0];
   if (!b.length) return h[0] >> 2 === h[1] >> 2 ? `一對 ${RN(h[0])}` : '';
-  const c = catOf(evaluate([...h, ...b])); if (c === 1) { const all = [...h, ...b], p = all.find((x, i) => all.some((y, j) => j !== i && y >> 2 === x >> 2)); return `一對 ${RN(p)}`; }
+  const all = [...h, ...b], v = evaluate(all), c = catOf(v), bv = evaluate(b); if (!c) return '高牌';
+  if (core(v) === core(bv) && catOf(bv)) return c === 1 ? '公牌一對' : `公牌${CAT[c]}`;
+  if (c === 1) return `一對 ${RN(all.find((x, i) => all.some((y, j) => j !== i && y >> 2 === x >> 2)))}`;
   return CAT[c];
 }
 
@@ -65,13 +70,14 @@ export function sizeOptions(S) {
   if (S.street) { o = [['1/3 池', to(1 / 3)], ['1/2 池', to(.5)], ['3/4 池', to(.75)], ['滿池', to(1)]]; def = 1; }
   else if (raises) { const oop = S.n > 2 ? ['SB', 'BB'].includes(posOf(S, 0)) : posOf(S, 0) === 'BB'; o = [['2.3 倍', S.curBet * 2.3], ['3 倍', S.curBet * 3], ['4 倍', S.curBet * 4]]; def = raises > 1 ? 0 : oop ? 2 : 1; }
   else { o = [2.5, 3, 4].map(v => { const x = v * 100 + limp * 100; return [num(x) + 'BB', x]; }); def = posOf(S, 0) === 'SB' ? 1 : 0; }
-  o = o.map(([a, v]) => [a, Math.round(v / 10) * 10]).filter(([, v]) => v >= L.minTo && v < L.maxTo * .92);
+  // 10BB 以上取到 0.5，數字好讀
+  o = o.map(([a, v]) => [a, v >= 1000 ? Math.round(v / 50) * 50 : Math.round(v / 10) * 10]).filter(([, v]) => v >= L.minTo && v < L.maxTo * .92);
   const pick = o[Math.min(def, o.length - 1)]; o.push(['全下', L.maxTo]);
   return { L, opts: o, def: pick ? pick[1] : L.minTo };
 }
 export function createPanel(view, { onAct, onSkip, sfx, hints = () => true }) {
   const el = view.panel; let S = null, L = null, val = 0, armed = '', armT = 0, openAt = 0, locked = true, step = 50, only = null;
-  el.innerHTML = `<div class="t-idle"><span class="t-think"><i></i><i></i><i></i></span><span class="t-idletxt"></span><button class="t-btn dark" data-do="skip">${icon('next')}<span>快轉</span></button></div>
+  el.innerHTML = `<div class="t-idle"><div class="t-actor"><span class="t-face" hidden></span><span class="t-atext"><span class="t-idletxt"></span><span class="t-think"><i></i><i></i><i></i></span><span class="t-obs"></span></span></div><button class="t-btn dark" data-do="skip">${icon('next')}<span>快轉</span></button></div>
   <div class="t-act" hidden><div class="t-info1"><span class="t-need"></span><span class="t-odds"></span></div>
    <div class="t-sizes"></div>
    <div class="t-slide"><button class="t-btn step" data-do="less" aria-label="少一點">−</button><input type="range" min="0" max="1000" step="1" aria-label="加注大小"><button class="t-btn step" data-do="more" aria-label="多一點">＋</button></div>
@@ -83,7 +89,7 @@ export function createPanel(view, { onAct, onSkip, sfx, hints = () => true }) {
   function paint(slider = true) {
     if (!S || !L) return;
     const big = L.toCall >= S.P[0].stack; B.fold.disabled = L.canCheck || (only && only.t !== 'fold' && !only.any);
-    B.call.innerHTML = armed === 'call' ? '<b>再按一次</b><small>確定跟注 ${num(L.toCall)}</small>' : L.canCheck ? '<b>過牌</b>' : `<b>${big ? '全下跟注' : '跟注'}</b><small>${num(L.toCall)}</small>`;
+    B.call.innerHTML = armed === 'call' ? `<b>再按一次</b><small>確定跟注 ${num(L.toCall)}</small>` : L.canCheck ? '<b>過牌</b>' : `<b>${big ? '全下跟注' : '跟注'}</b><small>${num(L.toCall)}</small>`;
     B.raise.hidden = !L.canRaise; const all = val >= L.maxTo;
     B.raise.classList.toggle('allin', all); B.raise.innerHTML = armed === 'raise' ? `<b>再按一次</b><small>全下 ${num(val)}</small>` : `<b>${all ? '全下' : S.curBet ? '加注到' : '下注'}</b><small>${num(val)}</small>`;
     sizes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === val));
@@ -118,9 +124,11 @@ export function createPanel(view, { onAct, onSkip, sfx, hints = () => true }) {
       sizes.innerHTML = L.canRaise ? o.opts.map(([a, v]) => `<button class="t-btn size" data-v="${v}">${a}</button>`).join('') : ''; sizes.hidden = $('.t-slide').hidden = !L.canRaise;
       actEl.classList.toggle('noraise', !L.canRaise); openAt = performance.now(); locked = false; paint();
     },
-    wait(text, canSkip) {
+    // actor：{face, note} 正在想的人和一句觀察筆記
+    wait(text, canSkip, actor = null) {
       locked = true; S = null; L = null; disarm(); actEl.hidden = true; idle.hidden = false; el.dataset.k = 'idle'; el.classList.remove('sent');
       const x = $('.t-idletxt'); if (x.textContent !== text) x.textContent = text; $('[data-do=skip]').hidden = !canSkip; $('.t-think').hidden = !text;
+      const f = $('.t-face'), ob = $('.t-obs'); f.hidden = !actor; if (actor && f.innerHTML !== actor.face) f.innerHTML = actor.face; if (ob.textContent !== (actor?.note || '')) ob.textContent = actor?.note || ''; idle.classList.toggle('who', !!actor);
     },
     hide() { locked = true; disarm(); idle.hidden = actEl.hidden = true; el.dataset.k = ''; },
     destroy() { clearTimeout(armT); locked = true; },
@@ -154,7 +162,8 @@ export function createStage(view, { sfx, pace, onBig }) {
       } else if (rec.t === 'check') sfx('check', { pan: pan(i) });
       else {
         sfx(rec.allin ? 'allin' : rec.t === 'raise' ? 'raise' : 'call', { pan: pan(i) });
-        if (on() && diff) { view.show({ ...d, bet: d.bet.map((b, k) => k === i ? b - diff : b) }); fx.chipsTo(view.anchor(i), view.betEl(i), diff / 100); await t.wait(210 * g()); }
+        // 籌碼飛到了，數字才跟著加
+        if (on() && diff) { view.show({ ...d, pot: d.pot - diff, bet: d.bet.map((b, k) => k === i ? b - diff : b) }); let hit; const p = new Promise(r => { hit = r; }); await t.guard(Promise.race([p, fx.chipsTo(view.anchor(i), view.betEl(i), diff / 100, { onHit: () => hit() })]), 600); }
         if (rec.allin && i) view.mood(i, 'allin');
       }
       t.check(); view.show(d);
@@ -162,7 +171,7 @@ export function createStage(view, { sfx, pace, onBig }) {
       else await t.wait((rec.t === 'fold' ? 90 : 200) * g());
       return d;
     },
-    async collect(t, d) {
+    async collect(t, d) {   // 底池數字包含桌上的注，收進來時總數不變
       if (!d.bet.some(Boolean)) return d;
       if (on()) { const ps = d.bet.map((b, i) => b ? fx.chipsTo(view.betEl(i), view.pot, b / 100, { n: 3 }) : null).filter(Boolean); d.bet = d.bet.map(() => 0); view.show(d); sfx('chips'); await t.guard(Promise.all(ps), 700); }
       d.bet = d.bet.map(() => 0); d.said = d.said.map((s, i) => d.folded[i] ? s : d.allin[i] && i ? '全下' : ''); d.tone = d.tone.map((x, i) => d.folded[i] ? 'dim' : ''); view.show(d); return d;
@@ -194,15 +203,17 @@ let notesMod = null; const loadNotes = () => notesMod ||= import('./notes.js').c
 export function mount(root, ctx, params = {}) {
   const save = ctx.save, set = ctx.settings, sfx = (n, o) => ctx.sfx(n, o), pace = () => PACE[set.speed] || PACE.normal, turbo = () => set.speed === 'turbo';
   let mode = params.mode || 'free', M = null, V = null, players = [], S = null, live = null, replay = null, home = null, ended = null, phase = 'boot', modal = 0, dead = false;
-  let button = 0, combo = save.stats.comboNow || 0, sess = { n: 0, pts: 0, dec: 0 }, model = null, modelAt = -1, pendingLv = null, sayAt = 0, sayBusy = false, bigSaid = false, readyAt = 0, reviewed = new Set(), openRev = false, beatN = 0, D = null, autoFlow = false;
+  let button = 0, combo = save.stats.comboNow || 0, sess = { n: 0, pts: 0, wt: 0 }, model = null, modelAt = -1, pendingLv = null, sayAt = 0, sayBusy = false, bigSaid = false, readyAt = 0, reviewed = new Set(), openRev = false, beatN = 0, D = null, autoFlow = false;
   const from = params.from;
 
   // ── 進場參數 ──
-  if (mode === 'resume') { M = save.match; if (!M || !Array.isArray(M.players) || !VENUES.some(v => v.id === M.venue)) { save.match = null; ctx.persist(); queueMicrotask(() => ctx.go('map')); return () => {}; } mode = M.kind; }
+  if (mode === 'resume') { M = save.match; if (!M || !Array.isArray(M.players) || !VENUES.some(v => v.id === M.venue)) { save.match = null; ctx.persist(); queueMicrotask(() => ctx.go('map')); return () => {}; } mode = M.kind; if (!M.wt && M.dec) M.wt = M.dec; /* 舊版沒有權重 */ }
   else if (mode === 'match' || mode === 'boss') {
     V = VENUES.find(v => v.id === params.venue) || VENUES[0];
     const ps = [HERO, ...(mode === 'boss' ? [V.boss] : LINEUPS[V.id]).map(seatOf)];
-    M = G.startMatch(mode, V.id, ps, mode === 'boss' ? V.bossHands : V.hands, Math.floor(secure() * ps.length)); M.low = 10000; save.match = M; ctx.persist();
+    M = G.startMatch(mode, V.id, ps, mode === 'boss' ? V.bossHands : V.hands, Math.floor(secure() * ps.length)); M.low = 10000; M.lamps = [];
+    if (mode === 'match' && V.id === 'alley' && !save.stats.guided) { save.stats.guided = 1; M.guide = true; M.button = 0; }
+    save.match = M; ctx.persist();
   } else if (mode === 'replay' && !params.hand) { queueMicrotask(() => ctx.back()); return () => {}; }
   const vid = M?.venue || params.venue || params.hand?.venue || [...G.ORDER_V].reverse().find(id => G.unlocked(save, id)) || 'alley';
   V = VENUES.find(v => v.id === vid) || VENUES[0];
@@ -214,9 +225,9 @@ export function mount(root, ctx, params = {}) {
   const panel = createPanel(view, { onAct: heroAct, onSkip: fastForward, sfx, hints: () => set.hints !== false });
   const stage = createStage(view, { sfx, pace });
   const endEl = document.createElement('section'); endEl.className = 't-end'; endEl.hidden = true;
-  endEl.innerHTML = '<button class="t-grab" data-do="toggle" aria-expanded="false"></button><div class="t-res"></div><div class="t-rev" tabindex="-1"></div><div class="t-foot"></div>';
+  endEl.innerHTML = '<div class="t-slab"><button class="t-grab" data-do="toggle" aria-expanded="false"></button><div class="t-res"></div><div class="t-rev" tabindex="-1"></div></div><div class="t-foot"></div>';
   view.panel.after(endEl); const E = q => endEl.querySelector(q), revEl = E('.t-rev');
-  view.onMode(m => { if (m === 'wide') view.side.after(revEl); else endEl.insertBefore(revEl, E('.t-foot')); if (ended) markReviewed(); });
+  view.onMode(m => { if (m === 'wide') view.side.after(revEl); else E('.t-slab').append(revEl); if (ended) markReviewed(); });
   ctx.music(boss ? 'boss' : V.music || V.id); tension(0); loadNotes();
 
   const defer = f => queueMicrotask(() => { if (!dead) f(); });
@@ -224,37 +235,66 @@ export function mount(root, ctx, params = {}) {
 
   // ── 頂列 ──
   function top() {
-    const g = replay ? null : M, sc = g ? (g.dec ? G.matchScore(g) : '–') : sess.dec ? Math.round(sess.pts / sess.dec) : '–', L = G.level(save.xp);
-    view.top({ title: replay ? '重打' : boss ? `單挑 ${CHARS[V.boss].name}` : M ? V.name : '自由桌', count: replay ? '同樣的牌，換個打法' : M ? `第 ${Math.min(M.hands, M.played + (ended ? 0 : 1)) || 1} / ${M.hands} 手` : `第 ${sess.n + (ended ? 0 : 1)} 手`, score: sc, combo, xp: L.into / L.need });
+    const g = replay ? null : M, sc = g ? (g.dec ? G.matchScore(g) : '–') : sess.wt ? Math.round(sess.pts / sess.wt) : '–';
+    view.top({ title: replay ? '重打' : boss ? `單挑 ${CHARS[V.boss].name}` : M ? V.name : '自由桌', count: replay ? '換個打法' : M ? `第 ${Math.min(M.hands, M.played + (ended ? 0 : 1)) || 1} / ${M.hands} 手` : `第 ${sess.n + (ended ? 0 : 1)} 手`, score: sc, combo,
+      lamps: M && !boss ? Array.from({ length: M.hands }, (_, i) => M.lamps?.[i] || (i < M.played ? 'none' : i === M.played ? 'now' : '')) : null, tug: boss ? M.stacks : null, vs: boss ? CHARS[V.boss].name : '' });
   }
+  // 自由桌未完成的手牌只歸一個分頁；另一個分頁照樣能打，只是不接手、也不寫那份存檔
+  let ownFree = false, freeLock = null;
+  function lockFree() {
+    if (!navigator.locks) { ownFree = true; return Promise.resolve(); }
+    return new Promise(ok => { const ac = new AbortController(), tm = setTimeout(() => { ac.abort(); ok(); }, 700);
+      navigator.locks.request('river-night-free', { signal: ac.signal }, () => { clearTimeout(tm); if (dead || ac.signal.aborted) return; ownFree = true; ok(); return new Promise(r => { freeLock = r; }); }).catch(() => { clearTimeout(tm); ok(); }); });
+  }
+  // 這手是不是已經在別處記過了
+  function counted(id) {
+    if (ctx.hands.some(h => h.id === id)) return true; if (M || !ownFree || !stored) return false;
+    try { const h = JSON.parse(localStorage.getItem(FREE_KEY) || 'null'); return h?.id !== id; } catch { return false; }
+  }
+  let stored = false;
   // ── 進行中的手牌存檔：每個動作後都寫，重新整理會回到同一步 ──
   function saveLive() {
     if (!live || replay) return;
     const h = { id: live.id, button: S.button, start: S.start, holes: S.holes, board: S.board, actions: S.actions, players };
-    if (M) { M.hand = h; save.match = M; ctx.persist(); } else try { localStorage.setItem(FREE_KEY, JSON.stringify(h)); } catch { /* 無痕模式 */ }
+    if (M) { M.hand = h; save.match = M; ctx.persist(); } else if (ownFree) try { localStorage.setItem(FREE_KEY, JSON.stringify(h)); stored = true; } catch { /* 無痕模式 */ }
   }
-  function clearLive() { if (M) M.hand = null; else if (!replay) try { localStorage.removeItem(FREE_KEY); } catch { /* 同上 */ } }
+  function clearLive() { if (M) M.hand = null; else if (!replay && ownFree) try { localStorage.removeItem(FREE_KEY); } catch { /* 同上 */ } }
   function takeLive() {
-    let h = null; try { h = M ? M.hand : JSON.parse(localStorage.getItem(FREE_KEY) || 'null'); if (!h) return false; const s = rebuild(h); if (h.players.length !== s.n) throw 0; S = s; players = h.players; button = h.button; live = { id: h.id }; return true; }
+    let h = null; try { h = M ? M.hand : ownFree ? JSON.parse(localStorage.getItem(FREE_KEY) || 'null') : null; if (!h) return false; const s = rebuild(h); if (h.players.length !== s.n) throw 0; S = s; players = h.players; button = h.button; live = { id: h.id }; stored = true; return true; }
     catch (e) { console.warn('進行中的手牌無法還原', e); clearLive(); return false; }
   }
 
   // ── 一手的開始 ──
   function nextHand() {
     if (dead) return;
-    ended = null; replay = null; home = null; openRev = false; hideEnd(); bigSaid = false; view.hero.classList.remove('out');
-    if (M) { if (M.over) return finishMatch(); if (takeLive()) return begin(true); players = M.players; button = M.button; S = deal(players, button, secure, M.stacks); }
+    ended = null; replay = null; home = null; openRev = false; hideEnd(); guideOff(); bigSaid = false; view.hero.classList.remove('out');
+    if (M) { if (M.over) return finishMatch(); if (takeLive()) return begin(true); players = M.players; button = M.button; const g = guided(); S = g ? newHand({ stacks: M.stacks, button, holes: g.holes.map(x => x.slice()), board: g.board.slice() }) : deal(players, button, secure, M.stacks); }
     else { if (takeLive()) return begin(true); const ids = Array.isArray(set.freeSeats) && set.freeSeats.length === 5 ? set.freeSeats : LINEUPS.free; players = [HERO, ...ids.map(seatOf)]; button = sess.n || autoFlow ? (button + 1) % 6 : Math.floor(secure() * 6); S = deal(players, button, secure); }
     autoFlow = true; live = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }; saveLive(); begin(false);
   }
+  // ── 第一場前四手：牌組是排好的，對手照常自己決定；阿德在公牌的位置講一句 ──
+  const guided = () => M?.guide && !boss && !replay && M.played < FIRST_HANDS.length ? FIRST_HANDS[M.played] : null;
+  function guideOn() { const g = guided(); if (!g || S.street || S.actions.some(a => !a.i)) return; view.guide(`<span class="t-face">${view.portrait('ade', 'happy')}</span><span><small>阿德帶你打前四手（${M.played + 1} / ${FIRST_HANDS.length}）</small>${esc(g.say)}</span>`); }
+  function guideOff() { view.guide(''); }
+  // ── 對手觀察：只統計公開動作 ──
+  const obs = {}, notes = {};
+  function watch(h) { h.players.forEach((p, i) => { if (!i || !p.cid) return; const o = obs[p.cid] ||= { n: 0, v: 0, r: 0 }, a = h.actions.filter(x => x.i === i && !x.street); o.n++; if (a.some(x => x.t === 'call' || x.t === 'raise')) o.v++; if (h.actions.some(x => x.i === i && x.t === 'raise')) o.r++; }); }
+  function noteOf(i) {
+    const p = players[i], c = CHARS[cidOf(p, i)], o = obs[p.cid], k = live?.id + ':' + i; if (notes.k?.[i] && notes.id === live?.id) return notes.k[i]; if (notes.id !== live?.id) { notes.id = live?.id; notes.k = {}; }
+    const tips = c.tell.split('。').filter(Boolean).map(x => x + '。'); if (o?.n >= 4) tips.push(`最近 ${o.n} 手，進池 ${o.v} 手、加注過 ${o.r} 手。`);
+    return notes.k[i] = tips[Math.floor(Math.random() * tips.length)];
+  }
+  const actorOf = i => ({ face: view.portrait(cidOf(players[i], i), 'think'), note: set.hints !== false ? noteOf(i) : '' });
   function sit() { view.setPlayers(players, players.map((_, i) => posOf(S, i))); view.names = players.map(p => p.name); for (let i = 1; i < players.length; i++) view.mood(i, 'idle'); sideTells(); }
   function begin(resumed) {
-    phase = 'run'; sit(); top(); D = null; tension(0); panel.wait('', false);
+    phase = 'run'; sit(); top(); D = null; tension(0); panel.wait(introSay ? '魔王入座' : '發牌', false);
     flow.run(async t => {
-      if (resumed) { view.show(snap(S)); view.made(madeText(S)); if (S.actions.length) view.note('接著剛剛那手牌'); await t.wait(500 * pace().gap); view.note(''); }
+      if (resumed) { introSay = false; view.show(snap(S)); view.made(madeText(S)); guideOn(); if (S.actions.length) view.note('接著剛剛那手牌'); await t.wait(500 * pace().gap); view.note(''); }
       else {
-        await stage.deal(t, S);
-        if (M && !M.played && !boss) say(1 + Math.floor(Math.random() * (S.n - 1)), 'greet', 1); else say(1 + Math.floor(Math.random() * (S.n - 1)), 'idle', .05);
+        await stage.deal(t, S); guideOn();
+        if (introSay) { introSay = false; say(1, 'bossIntro', 1, true); }
+        else if (guided()) { /* 阿德在講話，其他人先安靜 */ }
+        else if (M && !M.played && !boss) say(1 + Math.floor(Math.random() * (S.n - 1)), 'greet', 1); else say(1 + Math.floor(Math.random() * (S.n - 1)), 'idle', .05);
       }
       await loop(t);
     });
@@ -272,7 +312,7 @@ export function mount(root, ctx, params = {}) {
     while (!S.done) {
       if (S.toAct === 0) return heroTurn();
       const i = S.toAct, p = players[i], d = snap(S), folded = S.P[0].folded; view.show(d);
-      panel.wait(boss ? `${p.name} 思考中` : folded ? '這手讓他們打完' : `${p.name} 思考中`, folded);
+      if (pace().fx) panel.wait(folded ? '這手讓他們打完' : `${p.name}在想`, folded, folded ? null : actorOf(i)); else panel.wait('', folded);
       const wasThink = pace().think * (folded ? .45 : 1); if (wasThink > 60) view.mood(i, 'think');
       // 思考時間只看個性、街次與面對的注，不看牌力
       const L = legal(S), k = { tag: 1, lag: .72, station: .85, nit: 1.3 }[p.style] || 1, heavy = L.toCall > 0 ? lim(L.toCall / (potOf(S) + 1), 0, 1) : 0;
@@ -295,7 +335,7 @@ export function mount(root, ctx, params = {}) {
   }
   function heroAct(a) {
     if (dead || phase !== 'hero' || !S || S.done || S.toAct !== 0) return;
-    phase = 'run';
+    phase = 'run'; view.hideInfo(); guideOff(); panel.wait('', false);
     flow.run(async t => {
       await step(t, a);
       if (a.t === 'fold' && !S.done && (set.fastFold || turbo())) return rush(t);
@@ -316,30 +356,24 @@ export function mount(root, ctx, params = {}) {
     phase = 'finish'; panel.wait('', false); const heroIn = !S.P[0].folded, lv = S.P.map((p, i) => i).filter(i => !S.P[i].folded), last = S.actions.at(-1);
     if (!quick) {
       const n0 = D?.n ?? 0; view.made(''); panel.wait(S.runout ? '全下，等牌翻開' : S.showdown ? '比牌' : '', false);
-      let d = { ...snap(S), allin: S.P.map(p => p.allin && S.runout), n: S.runout ? Math.min(n0, 5) : S.showdown ? 5 : [0, 3, 4, 5][S.street], hot: null, win: [], tone: [], said: S.P.map((p, i) => p.folded && i ? '棄牌' : ''), up: S.P.map((_, i) => i === 0), stack: S.P.map((p, i) => p.stack - S.won[i]), eq: [] };
+      let d = { ...snap(S), pot: potOf(S), allin: S.P.map(p => p.allin && S.runout), n: S.runout ? Math.min(n0, 5) : S.showdown ? 5 : [0, 3, 4, 5][S.street], hot: null, win: [], tone: [], said: S.P.map((p, i) => p.folded && i ? '棄牌' : ''), up: S.P.map((_, i) => i === 0), stack: S.P.map((p, i) => p.stack - S.won[i]), eq: [] };
       view.show(d);
       if (S.showdown) {
         if (S.runout && n0 < 5) {   // 全下：先亮牌，再逐張開
           tension(1); await t.wait(200 * pace().gap); await stage.reveal(t, d, lv);
           let hb = 0; const beat = () => { sfx('heartbeat', { gain: .8 }); };
           while (d.n < 5) {
-            d.eq = runEq(S.holes, lv, S.board.slice(0, d.n)); view.show(d); beat(); await t.wait((heroIn ? 900 : 450) * pace().gap); if (heroIn && d.n >= 3 && !hb++) { beat(); await t.wait(500 * pace().gap); }
-            await stage.board(t, d, d.n ? d.n + 1 : 3, heroIn && pace().fx);
+            d.eq = runEq(S.holes, lv, S.board.slice(0, d.n)); view.show(d); beat(); const sure = Math.max(...lv.map(i => d.eq[i])) >= .95, slow = heroIn && !sure; await t.wait((slow ? 900 : 380) * pace().gap); if (slow && d.n >= 3 && !hb++) { beat(); await t.wait(500 * pace().gap); }
+            await stage.board(t, d, d.n ? d.n + 1 : 3, slow && pace().fx);
           }
           d.eq = []; tension(.3);
         } else { await t.wait(180 * pace().gap); await stage.reveal(t, d, lv); }
         await t.wait(260 * pace().gap);
       }
-      const f = snap(S); D = { ...f, stack: d.stack }; view.show(D);
+      const f = snap(S); D = { ...f, stack: d.stack, pot: potOf(S), said: S.showdown ? f.said : d.said }; view.show(D);
       for (let i = 1; i < S.n; i++) if (!S.P[i].folded) view.mood(i, f.win[i] ? 'happy' : S.showdown ? (S.P[i].stack ? 'angry' : 'shock') : 'idle');
-      const ws = S.won.map((w, i) => w - S.back[i] > 0 ? i : -1).filter(i => i >= 0), net = S.net[0], bigw = net >= 4000 && f.win[0];
-      sfx(f.win[0] ? (bigw ? 'bigwin' : 'win') : net <= -1500 && heroIn ? 'lose' : 'chips');
-      if (pace().fx && !document.hidden) {
-        const pots = ws.map(i => fx.potTo(view.pot, view.anchor(i), { amount: S.won[i] / 100, n: ws.length > 1 ? 6 : undefined }));
-        await t.guard(Promise.all(pots), 1300); if (bigw) { fx.confetti({ n: 80 }); await t.guard(fx.banner('大勝', 'bigwin', { sub: `+${num(net)} BB`, hold: 650 }), 2300); }
-      }
-      endTalk(ws, lv, last);
-    } else sfx(S.net[0] < -1000 ? 'chips' : 'fold');
+      panel.wait('', false); if (S.showdown && heroIn) view.made(madeText(S)); await winBeat(t, f, d.stack); endTalk(winners(), lv, last);
+    } else { sfx(S.net[0] < -1000 ? 'chips' : 'fold'); winText(); }
     tension(0); t.check(); D = snap(S); view.show(D);
     if (replay) return replayEnd();
     const h = commit(); if (!h) return nextHand();
@@ -347,31 +381,59 @@ export function mount(root, ctx, params = {}) {
     if (set.fastFold && S.P[0].folded && !err && !M?.over && !pendingLv) { view.note(h.rev.length ? '好棄牌，下一手' : '下一手'); phase = 'finish'; await t.wait((quick ? 420 : 700) * Math.max(.1, pace().gap)); view.note(''); return defer(nextHand); }
     showEnd(h, true);
   }
+  // ── 贏的那一拍：成牌依序彈起 → 大字 → 籌碼湧入、數字跳動。大池約 1.6 秒、一般 0.7 秒、沒攤牌 0.4 秒，點一下就跳過 ──
+  const winners = () => S.won.map((w, i) => w - S.back[i] > 0 ? i : -1).filter(i => i >= 0);
+  function winText() {
+    const ws = winners().sort((a, b) => S.won[b] - S.won[a]), who = i => i ? players[i].name : '你', amt = i => num(S.net[i] > 0 ? S.net[i] : S.won[i] - S.back[i]), top = S.showdown ? CAT[catOf(evaluate([...S.holes[ws[0]], ...S.board]))] : ws[0] ? '收下底池' : '沒人跟';
+    const sameHand = ws.every(i => !S.showdown || evaluate([...S.holes[i], ...S.board]) === evaluate([...S.holes[ws[0]], ...S.board]));
+    fx.hush(); view.showWin(top, ws.length === 1 ? `${who(ws[0])}${S.net[ws[0]] > 0 ? '贏' : '拿回'} ${amt(ws[0])}BB` : sameHand ? `平分：${ws.map(who).join('、')}` : ws.map(i => `${who(i)} ${amt(i)}`).join('、'), ws.includes(0));
+  }
+  async function winBeat(t, f, from) {
+    const ws = winners(), big = potOf(S) >= 4000 && S.showdown, g = Math.max(.5, pace().gap), mine = f.win[0], net = S.net[0];
+    if (!pace().fx || document.hidden) { winText(); sfx(mine ? 'win' : 'chips'); await t.wait(60); return; }
+    if (S.showdown) { const els = view.hotEls(), gap = (big ? 95 : 34) * g; els.forEach((e, k) => { try { e.animate([{ transform: 'none' }, { transform: 'translateY(-12px) scale(1.14)', offset: .45 }, { transform: 'none' }], { duration: 300 * g, delay: k * gap, easing: 'ease-out' }); } catch { /* 沒動畫也照走 */ } }); await t.wait(els.length * gap + (big ? 160 : 40) * g); }
+    winText(); sfx(mine ? (big && net >= 4000 ? 'bigwin' : 'win') : net <= -1500 && !S.P[0].folded ? 'lose' : 'chips'); if (big) fx.shake(mine ? 1.2 : .6);
+    const count = () => { view.pot_(0); ws.forEach(i => fx.countUp(view.seats[i].querySelector('.t-stack'), from[i], S.P[i].stack, { format: num, ms: big ? 520 : 260 })); if (mine && net >= 4000) fx.confetti({ n: 80 }); };
+    let hit; const p = new Promise(r => { hit = r; }), chips = Promise.all(ws.map(i => fx.potTo(view.pot, view.anchor(i), { amount: S.won[i] / 100, n: big ? undefined : 6, onHit: () => hit() })));
+    await t.guard(Promise.race([p, chips]), S.showdown ? 900 : 400); count(); await t.wait((big ? 480 : 0) * g);
+  }
   // 計分與存檔：同步一口氣做完，中途不可能只存一半
   function commit() {
     const L = live; if (!L) return ended; live = null;
     const h = record(S, players, { id: L.id, t: Date.now() }); h.netAll = S.net.slice(); h.mode = M ? M.kind : 'free'; h.venue = V.id; h.rev = [];
-    S.actions.forEach((a, k) => { if (a.i) return; try { const r = judge(rebuild(h, k), a, j => players[j].style, turbo() ? 900 : 2500); h.rev.push({ k, street: a.street, a, g: r.g, why: r.why, best: r.best, eq: r.eq && +r.eq.toFixed(3), odds: r.odds && +r.odds.toFixed(3), loss: r.loss == null ? undefined : Math.round(r.loss) }); } catch (e) { console.error('[review]', e); } });
-    const was = combo, g = G.gradeHand(save, h.rev, combo); combo = g.combo; save.stats.comboNow = combo; h.rev.forEach(r => { sess.pts += G.PTS[r.g]; sess.dec++; }); sess.n++;
+    S.actions.forEach((a, k) => { if (a.i) return; try { const r = judge(rebuild(h, k), a, j => players[j], turbo() ? 900 : 2500); h.rev.push({ k, street: a.street, a, g: r.g, why: r.why, best: r.best, eq: r.eq && +r.eq.toFixed(3), odds: r.odds && +r.odds.toFixed(3), loss: r.loss == null ? undefined : Math.round(r.loss), w: r.w }); } catch (e) { console.error('[review]', e); } });
+    if (counted(L.id)) { console.info('[table] 這手已經記過，不重複計分'); info = { xp: 0 }; clearLive(); ended = h; top(); return h; }
+    const was = combo, g = G.gradeHand(save, h.rev, combo); combo = g.combo; save.stats.comboNow = combo; h.rev.forEach(r => { const w = r.w > 0 ? r.w : 1; sess.pts += G.PTS[r.g] * w; sess.wt += w; }); watch(h); sess.n++;
     if (g.up) pendingLv = [pendingLv ? pendingLv[0] : g.from, g.to];
-    if (M && !M.ids.includes(h.id)) { M.xp += g.xp; G.afterHand(M, h); M.low = Math.min(M.low ?? 10000, M.stacks[0]); }
+    if (M && !M.ids.includes(h.id)) { M.xp += g.xp; G.afterHand(M, h); M.low = Math.min(M.low ?? 10000, M.stacks[0]); (M.lamps ||= [])[M.played - 1] = !h.rev.length ? 'none' : h.rev.some(r => r.g === 'bad') ? 'bad' : h.rev.some(r => r.g === 'minor') ? 'minor' : 'good'; }
+    if (M?.over) G.close(save, M, V.targetScore);   // 最後一手存檔時就結算，沒看結算就離開也不會遺失
     clearLive(); ctx.persist(); Promise.resolve().then(() => ctx.addHand(h)).catch(e => console.error(e));
     ended = h; ended.info = undefined; info = { xp: g.xp, was }; top(); return h;
   }
-  let info = { xp: 0, was: 0 };
-  function hideEnd() { endEl.hidden = true; view.el.classList.remove('ended', 'open'); revEl.replaceChildren(); E('.t-res').replaceChildren(); fx.skip(); }
-  const PRAISE = ['好棋', '漂亮', '穩', '這手打得好'], CHEER = ['下次換個打法試試', '差一點點，看一下就懂', '這種牌本來就難', '抓到了，下次就會了'];
-  function showEnd(h, fresh) {
-    phase = 'end'; panel.hide(); ended = h; const e = h.rev.filter(isErr).length, w = view.mode === 'wide', full = snap(S, { all: set.reveal !== false }); D = full; view.show(full);
-    const good = h.rev.length && !e, cls = h.net > 0 ? 'up' : h.net < 0 ? 'down' : '';
-    E('.t-res').innerHTML = `<b class="t-net ${cls}">${signed(h.net)}<small>BB</small></b><span class="t-word ${good ? 'good' : e ? 'try' : ''}">${good ? PRAISE[h.rev.length % PRAISE.length] : e ? CHEER[(h.board[0] + e) % CHEER.length] : '這手沒輪到你'}<small>${good ? `${h.rev.length} 個決定都不錯` : e ? `${e} 個地方可以更好` : '大家都棄牌了'}</small></span>${info.xp && fresh ? `<span class="t-gain">+${info.xp}<small>經驗</small></span>` : ''}`;
-    E('.t-foot').innerHTML = `${h.rev.length ? `<button class="t-btn dark rev" data-do="toggle">${icon('book')}<span>看檢討</span></button>` : ''}<button class="t-btn next" data-do="next">${M?.over ? '看結算' : '下一手'}${icon('next')}</button>`;
-    endEl.hidden = false; view.el.classList.add('ended'); readyAt = performance.now() + 300; top(); fillReview(h); setOpen(false);
-    if (!fresh) return;
-    if (good) { sfx('good'); if (combo >= 2 && pace().fx) { fx.combo(combo); sfx('combo', { step: Math.min(12, combo - 2) }); } } else if (e) sfx('bad', { gain: .6 });
-    if (pace().fx) { const n = E('.t-net'); fx.burst(E('.t-gain') || n, 'star', { n: good ? 9 : 4 }); flyXp(); }
-    if (e && !w && !turbo()) flow.run(async t => { await t.wait(750, false); if (phase === 'end' && ended === h) setOpen(true); });
+  let info = { xp: 0, was: 0 }, introSay = false;
+  function hideEnd() { endEl.hidden = true; view.hideWin(); view.hideInfo(); view.el.classList.remove('ended', 'open'); revEl.replaceChildren(); E('.t-res').replaceChildren(); fx.skip(); }
+  // 一句話同時看輸贏和決定，兩件事分開講
+  function verdict(h, e) {
+    const bb = h.net / 100, pick = a => a[(h.board[0] + h.board[1]) % a.length];
+    if (!h.rev.length) return ['', '這手沒輪到你', '大家都棄牌了'];
+    if (!e) return ['good', bb >= 20 ? pick(['好棋，收得漂亮', '這手打得真好']) : bb > 0 ? pick(['好棋', '漂亮', '穩']) : bb <= -20 ? '每一步都對，只是牌沒來' : bb < 0 && h.actions.some(a => !a.i && a.t === 'fold') ? pick(['丟得好', '放手也是好決定']) : bb < 0 ? '輸了，但打得對' : '打得對', `${h.rev.length} 個決定都不錯`];
+    const m = `${e} 個決定可以更好`;
+    return ['try', bb <= -30 ? '這手很傷，但找得到原因' : bb < 0 ? pick(['這手有更省的打法', '看一下，下次就省下來']) : bb >= 20 ? '贏了，還能更穩' : '贏了，還能更好', m];
   }
+  function showEnd(h, fresh) {
+    phase = 'end'; panel.hide(); ended = h; const e = h.rev.filter(isErr).length, w = view.mode === 'wide', good = h.rev.length && !e, cls = h.net > 0 ? 'up' : h.net < 0 ? 'down' : '';
+    D = endSnap(); view.show(D); winText(); const [tone, big, small] = verdict(h, e);
+    E('.t-res').innerHTML = `<b class="t-net ${cls}">${signed(h.net)}<small>BB</small></b><span class="t-word ${tone}">${big}<small>${small}</small></span>${info.xp && fresh ? `<span class="t-gain">+${info.xp}<small>經驗</small></span>` : ''}`;
+    E('.t-foot').innerHTML = `${h.rev.length ? `<button class="t-btn dark rev" data-do="toggle">${e ? '<i class="t-dot"></i>' : icon('book')}<span></span></button>` : ''}<button class="t-btn next" data-do="next">${M?.over ? '看結算' : '下一手'}${icon('next')}</button>`;
+    revLabel = e ? `${e} 個可以更好` : '看檢討'; endEl.hidden = false; view.el.classList.add('ended'); readyAt = performance.now() + 300; top(); fillReview(h); setOpen(false);
+    if (!fresh) return;
+    if (good) { sfx('good'); if (combo >= 2 && pace().fx) { const r = view.table.getBoundingClientRect(); fx.combo(combo, { at: { x: r.right - 66, y: r.bottom - 34 } }); sfx('combo', { step: Math.min(12, combo - 2) }); } } else if (e) sfx('bad', { gain: .4 });
+    if (pace().fx) flyXp();
+    if (e && !w && set.autoReview) flow.run(async t => { await t.wait(750, false); if (phase === 'end' && ended === h) setOpen(true); });
+  }
+  let revLabel = '看檢討';
+  // 結束時沒攤開的牌預設蓋著，點頭像才看（設定「結束後亮牌」開著時）
+  function endSnap() { const d = snap(S); d.peek = []; if (set.reveal !== false) d.said = d.said.map((x, i) => i && !d.up[i] ? '看牌' : x); return d; }
   function flyXp() {
     const a = E('.t-gain'), b = view.scoreEl; if (!a || !b || document.hidden) return; const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (!p.width) return;
     const c = a.cloneNode(true); c.className = 't-fly'; c.style.cssText = `left:${p.left}px;top:${p.top}px`; view.el.append(c);
@@ -386,7 +448,7 @@ export function mount(root, ctx, params = {}) {
   }
   function markReviewed() { if (ended && !replay && ended.rev?.length && (view.mode !== 'port' || openRev) && !reviewed.has(ended.id)) { reviewed.add(ended.id); G.bump(save, 'reviews'); } }
   function setOpen(v) {
-    openRev = v; view.el.classList.toggle('open', v); E('.t-grab').setAttribute('aria-expanded', v); E('.t-grab').setAttribute('aria-label', v ? '收起檢討' : '展開檢討'); const b = E('.t-foot .rev span'); if (b) b.textContent = v ? '收起' : '看檢討'; if (v) { markReviewed(); revEl.scrollTop = 0; }
+    openRev = v; view.el.classList.toggle('open', v); E('.t-grab').setAttribute('aria-expanded', v); E('.t-grab').setAttribute('aria-label', v ? '收起檢討' : '展開檢討'); const b = E('.t-foot .rev span'); if (b) b.textContent = v ? '收起' : revLabel; if (v) { markReviewed(); revEl.scrollTop = 0; }
   }
   async function goNext() {
     if (dead || phase !== 'end' || modal || performance.now() < readyAt) return; phase = 'next'; flow.stop();
@@ -395,9 +457,9 @@ export function mount(root, ctx, params = {}) {
   }
   // ── 整場結束 ──
   async function finishMatch() {
-    if (dead) return; phase = 'settle'; panel.hide(); hideEnd(); const m = M; let r;
-    if (!m.result) { r = G.settle(save, m, V.targetScore); m.hand = null; ctx.persist(); } else r = m.result;
+    if (dead) return; phase = 'settle'; panel.hide(); hideEnd(); const m = M, r = G.close(save, m, V.targetScore); m.hand = null; ctx.persist();
     let c = 'map'; try { c = await wrap(ctx.settle(m, r)); } catch (e) { console.error(e); }
+    if (save.pending?.match === m) { G.donePending(save); ctx.persist(); }
     if (dead) return;
     if (c === 'retry') ctx.go('play', { mode: m.kind, venue: m.venue }); else if (c === 'boss') ctx.go('play', { mode: 'boss', venue: m.venue }); else ctx.go('map', c === 'next' ? { focus: true } : {});
   }
@@ -409,13 +471,18 @@ export function mount(root, ctx, params = {}) {
   }
   function begin2() { phase = 'run'; sit(); top(); D = null; panel.wait('', false); flow.run(async t => { view.show(snap(S)); view.made(madeText(S)); view.note('從這一步重打'); await t.wait(700 * pace().gap); view.note(''); await loop(t); }); }
   function replayEnd() {
-    phase = 'end'; panel.hide(); const h = replay.h, d = S.net[0]; D = snap(S, { all: set.reveal !== false }); view.show(D);
-    E('.t-res').innerHTML = `<b class="t-net ${d > h.net ? 'up' : d < h.net ? 'down' : ''}">${signed(d)}<small>BB</small></b><span class="t-word">原本是 ${signed(h.net)}BB<small>牌完全一樣，這只是其中一種結果</small></span>`;
-    E('.t-foot').innerHTML = `<button class="t-btn dark" data-do="again">${icon('replay')}<span>再重打</span></button><button class="t-btn next" data-do="replayback">${home ? '回到檢討' : '回牌譜'}</button>`;
+    phase = 'end'; panel.hide(); const h = replay.h, k = replay.k, d = S.net[0]; D = endSnap(); view.show(D); winText();
+    // 只評重打的那一步；改好了給一次性經驗
+    const j = h.rev.findIndex(r => r.k === k), old = h.rev[j], a = S.actions[k]; let g = null, r = null;
+    if (old && a && !replay.done) { try { ctx.persist(); /* 先併入其他分頁的進度，同一步才不會領兩次 */ g = judge(rebuild({ start: S.start, button: S.button, holes: S.holes, board: S.board, actions: S.actions }, k), a, j => players[j], 2500); r = G.replayReward(save, h.id, j, old.g, g.g); if (r.up) pendingLv = [pendingLv ? pendingLv[0] : r.from, r.to]; ctx.persist(); } catch (e) { console.error(e); } replay.done = { g, r }; } else if (replay.done) ({ g, r } = replay.done);
+    const GN = { good: '好', ok: '可以', minor: '小失誤', bad: '失誤' };
+    E('.t-res').innerHTML = `${g ? `<span class="t-turn"><i class="g-${old.g}">${GN[old.g]}</i>${icon('next')}<i class="g-${g.g}">${GN[g.g]}</i></span>` : ''}<span class="t-word ${r?.better ? 'good' : ''}">${!g ? '重打完成' : r.better ? '這一步改好了' : g.g === old.g ? '評價一樣' : isErr(g) ? '再想想看' : '這樣也行'}<small>這次 ${signed(d)}BB，原本 ${signed(h.net)}BB。結果只是其中一種，看決定就好</small></span>${r?.xp ? `<span class="t-gain">+${r.xp}<small>經驗</small></span>` : ''}`;
+    E('.t-foot').innerHTML = `<button class="t-btn dark" data-do="again">${icon('replay')}<span>再重打</span></button><button class="t-btn next" data-do="replayback">${home ? '回到檢討' : from === 'result' ? '回結算' : from === 'notes' ? '回牌譜' : '返回'}</button>`;
+    if (r?.xp) { sfx('good'); flyXp(); } else sfx('tap');
     endEl.hidden = false; setOpen(false); view.el.classList.add('ended'); readyAt = performance.now() + 300;
   }
   function replayBack() {
-    flow.stop(); if (!home) return leaveTo(); const o = home; replay = null; home = null; players = o.players; S = o.S; sit(); D = snap(S); view.hero.classList.toggle('out', S.P[0].folded); showEnd(o.h, false); setOpen(true);
+    flow.stop(); view.hideWin(); if (!home) return leaveTo(); const o = home; replay = null; home = null; players = o.players; S = o.S; sit(); D = snap(S); view.hero.classList.toggle('out', S.P[0].folded); showEnd(o.h, false); if (view.mode === 'port') setOpen(true);
   }
 
   // ── 台詞與表情：只依公開資訊；新手偶爾會從表情洩底（刻意設計的教學點） ──
@@ -427,7 +494,7 @@ export function mount(root, ctx, params = {}) {
     if (dead || turbo() || !i || !view.seats[i] || document.hidden || Math.random() > p) return; const now = performance.now(); if (sayBusy || now < sayAt && !force) return;
     const list = LINES[cidOf(players[i], i)]?.[ev]; if (!list?.length) return;
     sayBusy = true; sayAt = now + (set.speed === 'fast' ? 9000 : 7000); const a = view.seats[i].querySelector('.t-av');
-    Promise.race([fx.speech(a, list[Math.floor(Math.random() * list.length)], { avoid: '.t-board,.t-pot,.t-hero,.t-panel button,.t-end,.t-top button' }), new Promise(r => setTimeout(r, 4000))]).catch(() => {}).then(() => { sayBusy = false; });
+    Promise.race([fx.speech(a, list[Math.floor(Math.random() * list.length)], { avoid: '.t-top,.t-board,.t-pot,.t-hero,.t-panel,.t-end,.t-plate,.t-bet.show,.t-guide:not([hidden]),.t-win:not([hidden]),.t-seat .t-hole' }), new Promise(r => setTimeout(r, 4000))]).catch(() => {}).then(() => { sayBusy = false; });
   }
   function chatter(i, rec) {
     if (replay) return; const k = boss ? 1.8 : 1, pot = potOf(S);
@@ -467,22 +534,26 @@ export function mount(root, ctx, params = {}) {
   function leaveTo() { if (from === 'notes' || mode === 'replay') ctx.back(); else ctx.go(from || (M ? 'map' : 'title')); }
   async function leave() {
     if (modal || dead) return; const mid = S && !S.done && !replay;
-    if (M || (mid && !S.P[0].folded)) { const ok = await wrap(ctx.confirm(M ? '先離開這場牌？進度會留著，下次從同一步接著打。' : '這手還沒打完，要離開嗎？下次會從這一步接著打。', { ok: '離開', cancel: '繼續打' })); if (!ok || dead) return; }
+    if ((M && !M.over) || (mid && !S.P[0].folded)) { const ok = await wrap(ctx.confirm(M ? '先離開這場牌？進度會留著，下次從同一步接著打。' : '這手還沒打完，要離開嗎？下次會從這一步接著打。', { ok: '離開', cancel: '繼續打' })); if (!ok || dead) return; }
     leaveTo();
   }
 
   // ── 輸入 ──
   const onClick = e => {
     const b = e.target.closest('button'), d = b?.dataset;
-    if (view.hideInfo() && !d?.seat) return;
+    const closed = view.hideInfo(); if (d?.do === 'ranks') { view.showRanks(S && !S.done && S.street && S.P ? madeText(S).replace(/^公牌/, '').replace(/ .*/, '') : S?.done && S.showdown ? CAT[catOf(evaluate([...S.holes[0], ...S.board]))] : ''); return; }
+    if (d?.do === 'ranksoff' || e.target.classList.contains('t-ranks')) return void view.hideRanks();
+    if (!b && phase !== 'run' && phase !== 'finish' && e.target.closest('.t-hero .t-plate')) return void (closed || !S?.P || view.showInfo(HERO, 0));
+    if (closed && !b) return;
     if (!b || revEl.contains(b)) { if (!b && view.table.contains(e.target)) speedUp(); return; }
     if (d.do === 'leave') leave(); else if (d.do === 'next') goNext(); else if (d.do === 'toggle') { if (phase === 'end' && !replay) { flow.stop(); setOpen(!openRev); } }
     else if (d.do === 'again') { if (replay && performance.now() > readyAt) startReplay(replay.h, replay.k); } else if (d.do === 'replayback') { if (replay && performance.now() > readyAt) replayBack(); }
-    else if (d.seat) { if (phase === 'run' || phase === 'finish') speedUp(); else { const i = +d.seat; if (players[i]) view.showInfo(players[i], i); } }
+    else if (d.seat) { const i = +d.seat; if (phase === 'run' || phase === 'finish') speedUp(); else if (phase === 'end' && set.reveal !== false && D && !D.up[i]) { D.up[i] = true; D.peek[i] = true; D.said[i] = ''; view.show(D); sfx('flip'); } else if (players[i]) view.showInfo(players[i], i); }
     if (e.detail) b.blur();
   };
   const onKey = e => {
     if (dead || modal || e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('#layers')?.childElementCount) return;
+    if (e.key === 'Escape' && (view.hideRanks() || view.hideInfo())) return void e.preventDefault(); if (!view.el.querySelector('.t-ranks').hidden) return;
     const k = e.key.toLowerCase(), a = document.activeElement, onBtn = a && a !== document.body && a.matches('button,summary,a,select,textarea,input:not([type=range])');
     if (k === ' ' || k === 'enter') { if (onBtn) return; e.preventDefault(); if (phase === 'end') { if (replay) replayBack(); else goNext(); } else if (phase !== 'hero') speedUp(); return; }
     if (phase !== 'hero' || (onBtn && a.matches('textarea,select'))) return;
@@ -494,16 +565,16 @@ export function mount(root, ctx, params = {}) {
   // ── 魔王登場 ──
   async function intro(t) {
     const b = CHARS[V.boss]; players = M.players; S = { n: 2, button: M.button }; view.setPlayers(players, players.map((_, i) => posOf(S, i))); view.names = players.map(p => p.name); sideTells(); S = null; top(); panel.wait('魔王入座', false);
-    sfx('boss'); await t.guard(fx.banner('魔王登場', 'boss', { sub: `${b.job} ${b.name}`, art: fullArt(V.boss) }), 5000); await t.wait(150); say(1, 'bossIntro', 1, true); await t.wait(1500);
+    sfx('boss'); await t.guard(fx.banner('魔王登場', 'boss', { sub: `${b.job} ${b.name}`, art: fullArt(V.boss) }), 5000); introSay = true;
   }
   top();
   if (mode === 'replay') { home = null; startReplay(params.hand, params.k || 0); }
   else if (boss && !M.played && !M.hand && !turbo()) flow.run(async t => { phase = 'intro'; try { await intro(t); } finally { if (!t.dead) defer(nextHand); } });
-  else defer(nextHand);
+  else if (M) defer(nextHand); else lockFree().then(() => defer(nextHand));
 
   if (location.search.includes('debug')) window.tbl = { get S() { return S; }, get M() { return M; }, get phase() { return phase; }, get combo() { return combo; }, view, panel, flow, save, get live() { return live; }, get ended() { return ended; } };
   return () => {
-    if (dead) return; dead = true; flow.stop(); clearInterval(dog); panel.destroy(); tension(0); fx.skip();
+    if (dead) return; dead = true; flow.stop(); clearInterval(dog); freeLock?.(); panel.destroy(); tension(0); fx.skip();
     root.removeEventListener('click', onClick); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onVis);
     view.destroy(); if (window.tbl) delete window.tbl;
   };

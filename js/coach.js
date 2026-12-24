@@ -9,18 +9,19 @@ const r3 = x => Math.round(x * 1000) / 1000;
 // 一手牌的公開過程掃一遍，列出玩家每個決定當下的情境
 export function decisions(h, hero = 0) {
   const s = { n: h.start.length, button: h.button, start: h.start }, out = [], stack = h.start.slice(), bet = new Array(s.n).fill(0);
-  let street = 0, aggr = -1, preAggr = -1, betOn = false;
+  let street = 0, preAggr = -1, betOn = false, checked = false;
   const sb = s.n === 2 ? h.button : (h.button + 1) % s.n, blind = (i, x) => { x = Math.min(x, stack[i]); stack[i] -= x; bet[i] += x; };
   blind(sb, 50); blind((sb + 1) % s.n, 100);
   h.actions.forEach((a, k) => {
-    if (a.street !== street) { street = a.street; bet.fill(0); betOn = false; aggr = -1; }
+    if (a.street !== street) { street = a.street; bet.fill(0); betOn = false; checked = false; }
     if (a.i === hero) {
-      const d = { k, street, t: a.t, toCall: a.toCall, pot: a.pot, to: a.to, facing: street > 0 && a.toCall > 0, wasAggr: street === 1 && preAggr === hero, betOn, n: s.n };
+      const d = { k, street, t: a.t, toCall: a.toCall, pot: a.pot, to: a.to, facing: street > 0 && a.toCall > 0, wasAggr: street === 1 && preAggr === hero, betOn, checked, n: s.n };
       if (!street) d.sp = preflopSpot(s, hero, h.actions.slice(0, k), a.toCall, a.curBet, stack[hero]);
       out.push(d);
     }
     const put = a.t === 'call' ? a.toCall : a.t === 'raise' ? a.to - bet[a.i] : 0; stack[a.i] -= put; bet[a.i] += put;
-    if (a.t === 'raise') { aggr = a.i; betOn = true; if (!street) preAggr = a.i; }
+    if (a.t === 'check' && a.i !== hero) checked = true;
+    if (a.t === 'raise') { betOn = true; if (!street) preAggr = a.i; }
   });
   return out;
 }
@@ -29,7 +30,7 @@ const showdown = (h, hero) => { const f = new Set(h.actions.filter(a => a.t === 
 // 玩家習慣模型，給 decide 的第 4 個參數。只用公開動作，以及「有攤牌」的那些手的底牌。
 // 樣本少時往預設值收斂；建議傳最近 200–400 手
 export function heroModel(hands, seat = 0) {
-  const c = { vo: 0, ve: 0, po: 0, pe: 0, to: 0, te: 0, fo: 0, fe: 0, f3: 0, f3n: 0, fb: 0, fbn: 0, fbe: 0, ag: 0, agn: 0, bl: 0, bln: 0 };
+  const c = { vo: 0, ve: 0, po: 0, pe: 0, to: 0, te: 0, fo: 0, fe: 0, f3: 0, f3n: 0, fb: 0, fbn: 0, fbe: 0, ag: 0, agn: 0, bl: 0, bln: 0, st: 0, stn: 0 };
   for (const h of hands) {
     const ds = decisions(h, seat); if (!ds.length) continue;
     let lastBet = null;
@@ -42,6 +43,7 @@ export function heroModel(hands, seat = 0) {
         if (sp.kind === 'vs3bet' && sp.iRaised) { c.f3n++; if (d.t === 'fold') c.f3++; }
       } else {
         if (d.facing) { c.fbn++; c.fbe += Math.min(.8, .28 + .37 * d.toCall / Math.max(1, d.pot - d.toCall)); if (d.t === 'fold') c.fb++; }
+        if (!d.facing && !d.betOn && d.checked) { c.stn++; if (d.t === 'raise') c.st++; }
         if (d.t !== 'fold') { c.agn++; if (d.t === 'raise') { c.ag++; lastBet = d; } }
       }
     });
@@ -52,7 +54,7 @@ export function heroModel(hands, seat = 0) {
   // foldToBet 已扣掉下注大小的影響：面對大注本來就會多棄
   const ratio = (o, e, k) => (o + k) / (e + k), rate = (o, n, p, k) => (o + p * k) / (n + k);
   return { n: hands.length, seat, vpip: r3(ratio(c.vo, c.ve, 5)), pfr: r3(ratio(c.po, c.pe, 4)), threeBet: r3(ratio(c.to, c.te, 2.5)), foldToOpen: r3(ratio(c.fo, c.fe, 6)),
-    foldTo3bet: r3(rate(c.f3, c.f3n, MODEL0.foldTo3bet, 6)), foldToBet: r3(Math.max(.05, Math.min(.95, MODEL0.foldToBet + (c.fb - c.fbe) / (c.fbn + 14)))), bluff: r3(rate(c.bl, c.bln, MODEL0.bluff, 8)), aggr: r3(rate(c.ag, c.agn, MODEL0.aggr, 14)) };
+    foldTo3bet: r3(rate(c.f3, c.f3n, MODEL0.foldTo3bet, 6)), foldToBet: r3(Math.max(.05, Math.min(.95, MODEL0.foldToBet + (c.fb - c.fbe) / (c.fbn + 14)))), bluff: r3(rate(c.bl, c.bln, MODEL0.bluff, 8)), aggr: r3(rate(c.ag, c.agn, MODEL0.aggr, 14)), stab: r3(rate(c.st, c.stn, MODEL0.stab, 14)) };
 }
 export const score = rev => rev?.length ? Math.round(rev.reduce((t, r) => t + (PTS[r.g] ?? 0), 0) / rev.length) : 100;
 

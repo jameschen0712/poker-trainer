@@ -13,7 +13,7 @@ export function newHand({ stacks, button, holes, board }) {
   const s = {
     n, button, holes, board, street: 0, curBet: BB, minRaise: BB, toAct: -1, done: false, actions: [],
     start: stacks.slice(), lastAggr: -1, net: null, won: null, showdown: false,
-    P: stacks.map(x => ({ stack: x, bet: 0, total: 0, folded: false, allin: false, acted: false })),
+    P: stacks.map(x => ({ stack: x, bet: 0, total: 0, folded: false, allin: false, acted: false, seen: 0 })),
   };
   const sb = n === 2 ? button : (button + 1) % n, bb = (sb + 1) % n;
   put(s, sb, SB); put(s, bb, BB); // 大盲不足額時 curBet 仍是一個大盲
@@ -30,6 +30,11 @@ export const potOf = s => s.P.reduce((t, p) => t + p.total, 0);
 export function effPot(s, i = s.toAct) {
   const cap = s.P[i].total + legal(s, i).toCall;
   return s.P.reduce((t, p) => t + Math.min(p.total, cap), 0);
+}
+// 給畫面說明用：短碼時「最多能贏多少」。limited 表示底池裡有一部分和你無關
+export function potInfo(s, i = s.toAct) {
+  const win = effPot(s, i), total = potOf(s), v = x => { x = Math.round(x / 10) / 10; return Number.isInteger(x) ? '' + x : x.toFixed(1); };
+  return { win, total, limited: win < total, text: win < total ? `你最多能贏 ${v(win)}BB（底池另外 ${v(total - win)}BB 超過你的籌碼，和你無關）` : `底池 ${v(total)}BB` };
 }
 export const boardOf = s => s.board.slice(0, [0, 3, 4, 5][s.street]);
 export const alive = s => s.P.map((p, i) => i).filter(i => !s.P[i].folded);
@@ -48,7 +53,8 @@ const target = (s, i) => {
 export function legal(s, i = s.toAct) {
   const p = s.P[i], toCall = Math.max(0, Math.min(target(s, i) - p.bet, p.stack));
   let deep = 0; s.P.forEach((q, j) => { if (j !== i && !q.folded && !q.allin) deep = Math.max(deep, q.bet + q.stack); });
-  const maxTo = Math.min(p.bet + p.stack, deep || Infinity), canRaise = !p.acted && deep > s.curBet && maxTo > s.curBet;
+  const maxTo = Math.min(p.bet + p.stack, deep || Infinity), open = !p.acted || s.curBet - p.seen >= s.minRaise; // 幾次不足額全下加起來滿一次加注，也重新開放
+  const canRaise = open && deep > s.curBet && maxTo > s.curBet;
   return { toCall, canCheck: toCall === 0, canRaise, minTo: Math.min(s.curBet + s.minRaise, maxTo), maxTo };
 }
 export function act(s, a) {
@@ -68,7 +74,7 @@ export function act(s, a) {
     if (size >= s.minRaise) { s.minRaise = size; s.P.forEach((q, j) => { if (j !== i) q.acted = false; }); }
     s.curBet = to; s.lastAggr = i; rec.to = to;
   } else throw new Error('bad action');
-  rec.allin = p.allin || (a.t === 'raise' && rec.to === L.maxTo); // 逼對手全下也算全下
+  p.seen = s.curBet; rec.allin = p.allin || (a.t === 'raise' && rec.to === L.maxTo); // 逼對手全下也算全下
   p.acted = true; s.actions.push(rec);
   if (alive(s).length === 1) return finish(s);
   s.toAct = nextNeed(s, i);
@@ -81,7 +87,7 @@ function onlyIdle(s) {
   return can.length === 1 && s.P[can[0]].bet >= target(s, can[0]);
 }
 function endStreet(s) {
-  for (const p of s.P) { p.bet = 0; p.acted = false; }
+  for (const p of s.P) { p.bet = 0; p.acted = false; p.seen = 0; }
   s.curBet = 0; s.minRaise = BB;
   if (s.P.filter(p => !p.folded && !p.allin).length <= 1) { s.street = 3; s.runout = true; return finish(s); }
   if (s.street === 3) return finish(s);

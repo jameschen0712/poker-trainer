@@ -15,10 +15,10 @@ export function mount(root, ctx, params) {
     const st = store.status();
     col.innerHTML = `<section class="panel"><h2>聲音</h2>${slider('music', '音樂', 'music')}${slider('sfx', '音效', 'sound')}</section>
     <section class="panel"><h2>打牌</h2><div class="a-set col"><span>速度</span><div class="a-tabs" role="group" aria-label="速度">${[['normal', '一般'], ['fast', '快'], ['turbo', '極速']].map(([k, t]) => `<button data-speed="${k}" aria-selected="${settings.speed === k}" aria-pressed="${settings.speed === k}">${t}</button>`).join('')}</div></div>
-    ${sw('fastFold', '快速棄牌', '棄牌後直接發下一手，有失誤才停下來')}${sw('reveal', '結束後亮牌', '每手打完，看看大家拿什麼')}${sw('hints', '牌桌提示', '顯示對手風格和底池賠率')}</section>
+    ${sw('fastFold', '快速棄牌', '棄牌就發下一手，有失誤才停')}${sw('reveal', '結束後亮牌', '每手打完，看看大家拿什麼')}${sw('autoReview', '自動展開檢討', '每手結束直接打開，不用再點')}${sw('hints', '牌桌提示', '顯示對手風格和底池賠率')}</section>
     <section class="panel"><h2>自由桌的對手</h2><p class="dim">點一個位子換人，下一手開始生效。</p><div class="a-faces a-free">${settings.freeSeats.map((id, i) => `<button data-seat="${i}" aria-label="第 ${i + 1} 位：${CHARS[id].name}，點一下換人">${portrait(id)}<span>${CHARS[id].name}</span></button>`).join('')}</div></section>
     <section class="panel"><h2>學習</h2><div class="a-row"><button class="btn" data-act="tut">${save.stats.tutorial ? '重看教學' : '看教學'}</button><button class="btn" data-act="gloss">術語表</button></div></section>
-    <section class="panel"><h2>我的紀錄</h2><p class="${st.ok ? 'dim' : 'a-warn'}">${st.ok ? `目前有 ${hands.length} 手牌，存在這個瀏覽器裡。清除瀏覽器資料會一起刪掉，換手機也不會跟著走，記得偶爾匯出備份。` : '這個瀏覽器現在不能存檔（可能是無痕模式），關掉網頁後紀錄會消失。想留著的話，請先匯出備份。'}</p>${st.ok && hands.length - settings.backup >= 300 ? `<p class="a-warn">上次備份後又打了 ${hands.length - settings.backup} 手。</p>` : ''}
+    <section class="panel"><h2>我的紀錄</h2><p class="${st.ok ? 'dim' : 'a-warn'}">${st.ok ? `目前有 ${hands.length} 手牌，存在這個瀏覽器裡。清除瀏覽器資料會一起刪掉，換手機也不會跟著走，記得偶爾匯出備份。` : st.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。先匯出備份，再清出一些空間。' : '這個瀏覽器現在不能存檔（可能是無痕模式），關掉網頁後紀錄會消失。想留著的話，請先匯出備份。'}</p>${st.ok && hands.length - settings.backup >= 300 ? `<p class="a-warn">上次備份後又打了 ${hands.length - settings.backup} 手。</p>` : ''}
     <div class="a-row"><button class="btn primary" data-act="export">匯出備份</button><button class="btn" data-act="import">匯入備份</button></div><input type="file" accept=".json,application/json" hidden><button class="btn ghost a-del" data-act="clear">${icon('trash')}刪除全部紀錄</button></section>
     <p class="a-fine">河牌夜只有虛擬籌碼，不能儲值、不能換錢。<br>檢討依勝率、底池賠率和簡化的起手牌範圍判斷，不是精確解。</p>`;
   }
@@ -31,17 +31,18 @@ export function mount(root, ctx, params) {
     if (t.type === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; await restore(f); }
   });
   async function restore(f) {
-    let j; try { if (f.size > 80e6) throw 0; j = store.unpack(await f.text()); } catch { return ctx.toast('這個檔案不是河牌夜的備份', 'info', 3000); }
-    const have = new Set(hands.map(h => h.id)), add = j.hands.filter(h => !have.has(h.id) && have.add(h.id));
+    let j; try { if (f.size > 80e6) return ctx.toast('檔案太大，備份檔最大 80MB', 'info', 3000); j = store.unpack(await f.text()); } catch { return ctx.toast('這個檔案不是河牌夜的備份', 'info', 3000); }
+    await ctx.refresh(); const have = new Set(hands.map(h => h.id)), add = j.hands.filter(h => !have.has(h.id) && have.add(h.id));
     if (!add.length && !j.save) return ctx.toast(j.skipped ? '檔案裡的手牌讀不出來' : '備份裡的手牌都已經在這裡了', 'info', 3000);
     const ok = await ctx.confirm(`這份備份有 ${add.length} 手新的牌${j.save ? '，還有生涯進度' : ''}。${j.skipped ? `\n${j.skipped} 手資料不完整，會略過。` : ''}\n合併進來嗎？現在的紀錄不會消失。`, { ok: '合併', cancel: '取消' }); if (!ok) return;
-    try { await store.put(add); } catch (e) { console.error(e); return ctx.toast('沒有存成功，可能是空間不夠', 'info', 3000); }
+    try { await store.put(add); } catch (e) { console.error(e); return ctx.toast(store.isFull(e) ? '儲存空間滿了，備份沒有合併進來。清出空間再試一次' : '沒有存成功，請再試一次', 'info', 3600); }
     hands.push(...add); hands.sort((a, b) => b.t - a.t);
     if (j.save) { const m = save.match; Object.assign(save, store.best(save, j.save)); save.match = m; }
     if (j.settings && hands.length === add.length) Object.assign(settings, j.settings);
     ctx.persist(); draw(); ctx.sfx('unlock'); ctx.toast(`已合併 ${add.length} 手`, 'check');
   }
-  function exportFile() {
+  async function exportFile() {
+    await ctx.refresh();                                           // 其他分頁剛打的手牌也要一起匯出
     const u = URL.createObjectURL(new Blob([store.pack(hands, save, settings)], { type: 'application/json' })), a = document.createElement('a');
     a.href = u; a.download = `river-night-${new Date().toLocaleDateString('sv')}.json`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 20000);
     settings.backup = hands.length; ctx.persist(); draw(); ctx.toast(window.self !== window.top ? '如果沒有下載，請改用正式網址匯出' : '備份檔已匯出', 'check', 3000);

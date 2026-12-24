@@ -8,20 +8,23 @@
    ctx.settle(match, result, {story}) result 是 game.settle() 的回傳值（請先呼叫 game.settle 再呼叫這個）。
         經驗條、升級畫面、第一次打贏魔王的劇情與紀念牌都在裡面做完，不用再呼叫 levelUp。之後照回傳值導頁：
         'next' → go('map', {focus:true})；'map' → go('map')；'retry' → 同樣參數再開一場；'boss' → go('play', {mode:'boss', venue})
+   save.pending 還在時，go('map') 與開新場次都會先轉到結算畫面（'result'）；結算、劇情、紀念牌全部看完才由 settle.js 清掉
+   ctx.markReview(h)  看過檢討（同一手只算一次）　ctx.refresh() 重新讀資料庫，併入其他分頁的手牌與進度
    ctx.levelUp(from,to) 只在有升級時播放；沒有新獎勵時是約 1 秒的橫幅，有新牌背／桌布時會等玩家按確定
    ctx.settings.skin 為 null 代表「跟著場景」：tableSkin(settings.skin || 場景.skin || 'classic')
    ctx.overlay(el, onClose) → close()   疊一層（返回鍵／Esc 會先關它）；onClose 在關閉時呼叫一次
    按鈕音效：外框會自動幫按鈕播 'tap'；自己有聲音的按鈕加 data-sfx=""，要換聲音加 data-sfx="open"
    可捲動：root 預設可直向捲動；牌桌畫面（play、tutorial）不捲動。安全區用 var(--sat) var(--sab) var(--sal) var(--sar)
-   導頁：目標畫面若已在返回堆疊裡，會退回到那一層；replay 例外，永遠是疊上去 */
+   導頁：目標畫面若已在返回堆疊裡，會退回到那一層；replay 例外，永遠是疊上去。教學、生涯牌局、重打一離開就不留在返回堆疊
+   go('map', {start:true}) 直接開打下一場；第一次做完教學後 go('map') 也會直接進第一場 */
 import * as G from '../game.js';
 import * as store from '../store.js';
 
 const $ = q => document.querySelector(q);
 const app = $('#app'), mods = {};
-const SCREENS = { title: './title.js', map: './map.js', play: './table.js', tutorial: './tutorial.js', drill: './drill.js', notes: './notes.js', collection: './collection.js', settings: './settings.js' };
-const NAMES = { title: '標題', map: '生涯', play: '牌桌', tutorial: '教學', drill: '特訓場', notes: '牌譜', collection: '收藏', settings: '設定' };
-const WIPE = new Set(['play', 'tutorial', 'drill']);
+const SCREENS = { title: './title.js', map: './map.js', play: './table.js', tutorial: './tutorial.js', drill: './drill.js', notes: './notes.js', collection: './collection.js', settings: './settings.js', result: './settle.js' };
+const NAMES = { title: '標題', map: '生涯', play: '牌桌', tutorial: '教學', drill: '特訓場', notes: '牌譜', collection: '收藏', settings: '設定', result: '結算' };
+const SWEEP = new Set(['play', 'tutorial', 'drill']);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -36,14 +39,14 @@ const content = async () => C ||= await load('../content.js');
 const art = async () => Art ||= await load('../art/cards.js');
 
 const save = store.loadSave(), settings = store.loadSettings(), hands = [];
-let track, stale = false, warned = false, opened = false;
+let track, stale = false, warned = '', opened = false;
 const applySpeed = () => fx?.speed({ normal: 1, fast: 1.6, turbo: 2.6 }[settings.speed] || 1);
 
 const ready = (async () => {
   const ok = await store.open(); opened = true; if (!ok) return warnMemory();
   try { const saved = await store.all(), have = new Set(hands.map(h => h.id)); hands.push(...saved.filter(h => !have.has(h.id))); hands.sort((a, b) => b.t - a.t); } catch (e) { console.error(e); }
 })();
-async function reloadHands() { try { const l = await store.all(); hands.length = 0; for (const h of l) hands.push(h); stale = false; } catch { /* 下次再試 */ } }
+async function reloadHands() { try { const l = await store.all(), have = new Set(l.map(h => h.id)); for (const h of hands) if (!have.has(h.id)) l.push(h); l.sort((a, b) => b.t - a.t); hands.length = 0; for (const h of l) hands.push(h); stale = false; } catch { /* 下次再試 */ } }
 
 // ---------- ctx ----------
 const ctx = {
@@ -56,9 +59,11 @@ const ctx = {
     hands.unshift(h); await content().catch(() => {});
     try { countHand(h); } catch (e) { console.error(e); }
     const got = checkAch(); store.saveSave(save); announce(got);
-    try { await store.put([h]); warnMemory(); } catch (e) { console.error(e); ctx.toast('這手沒有存成功，請到設定匯出備份', 'info'); }
+    try { await store.put([h]); warnMemory(); } catch (e) { console.error(e); ctx.toast(store.isFull(e) ? '儲存空間滿了，這手沒有存進去。請到設定匯出備份，再清出空間' : '這手沒有存成功，請到設定匯出備份', 'info', 4200); }
     return got;
   },
+  async refresh() { await reloadHands(); store.pull(save); },
+  markReview(h) { if (!h || h.rv) return; h.rv = 1; ctx.bump('reviews'); ctx.persist(); Promise.resolve(store.put([h])).catch(() => {}); },
   go, back, toast, confirm: ask, topbar, overlay,
   story: async (lines, o) => { try { return await (await load('./story.js')).play(lines, ctx, o); } catch (e) { console.error(e); } },
   async settle(match, result, o = {}) {
@@ -71,7 +76,7 @@ const ctx = {
   sfx(name, o) { audio?.sfx(name, o); },
 };
 export default ctx;
-function warnMemory() { if (opened && !warned && !store.status().ok) { warned = true; toast('這個瀏覽器不能存檔（可能是無痕模式），關掉網頁後紀錄會消失', 'info', 5200); } }
+function warnMemory() { const s = store.status(), kind = s.full ? 'full' : 'private'; if (!opened || s.ok || warned === kind) return; warned = kind; toast(s.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。請到設定匯出備份，再清出空間' : '這個瀏覽器不能存檔（可能是無痕模式），關掉網頁後紀錄會消失', 'info', 5200); }
 
 // ---------- 成就統計 ----------
 const okay = r => r.g === 'good' || r.g === 'ok';
@@ -111,7 +116,7 @@ function checkAch() {
   for (const a of got) save.ach[a.id] = Date.now();
   return got;
 }
-function announce(list) { list.forEach(a => toast(a.name, 'trophy', 3000, '新成就')); if (list.length) ctx.sfx('unlock'); }
+function announce(list) { if (!list.length) return; for (const a of list) { const w = queue.find(q => q[3]); if (w) w[4].push(a.name); else queue.push(['', 'trophy', 3000, '新成就', [a.name]]); } if (!showing) nextToast(); ctx.sfx('unlock'); }
 
 // ---------- 提示 ----------
 const queue = []; let showing = false;
@@ -119,7 +124,8 @@ function toast(text, iconName, ms = 2200, label = '') { if (queue.some(q => q[0]
 async function nextToast() {
   showing = true;
   while (queue.length) {
-    const [text, name, ms, label] = queue.shift(); queue.now = text;
+    if (queue[0][3]) await wait(60);                               // 同一拍解鎖的併成一則
+    let [text, name, ms, label, names] = queue.shift(); if (names) { text = names.slice(0, 3).join('、') + (names.length > 3 ? `等 ${names.length} 個` : ''); if (names.length > 1) label = `新成就 ${names.length} 個`; } queue.now = text;
     const A = name && await art().catch(() => null);
     const t = el(`<div class="a-toast${label ? ' gold' : ''}">${A ? A.icon(name) : ''}<span>${label ? `<small>${esc(label)}</small>` : ''}${esc(text)}</span></div>`);
     $('#toast').append(t); await wait(queue.length > 1 ? Math.min(ms, 1500) : ms); t.classList.add('bye'); await wait(200); t.remove();
@@ -152,9 +158,17 @@ function topbar(title, { right, onBack } = {}) {
 }
 
 // ---------- 路由 ----------
-const stack = []; let cleanup = null, token = 0, cur = null, unlockTable = null;
+const stack = []; let cleanup = null, token = 0, cur = null, unlockTable = null, learned = false, old = null;
+const passing = s => s.screen === 'tutorial' || s.screen === 'result' || (s.screen === 'play' && s.params.mode && s.params.mode !== 'free');
 async function go(screen, params = {}) {
   if (!SCREENS[screen]) screen = 'title';
+  if (screen === 'map' && (params.start || (cur === 'tutorial' && !learned && save.stats.tutorial)) && !(save.match && !save.match.over)) {
+    learned = true; try { const K = await load('./shell-kit.js'), n = K.nextStep(save); if (n.kind === 'match') return await K.enter(ctx, 'match', n.v); } catch (e) { console.error(e); }
+  }
+  const career = screen === 'play' && ['match', 'boss', 'resume'].includes(params.mode);
+  if (screen === 'map' || career || screen === 'result') {
+    await closeOver(); if (save.pending) { screen = 'result'; params = { ...save.pending }; try { await content(); countMatch(params.match, params.result); ctx.persist(); } catch (e) { console.error(e); } } else if (screen === 'result' && !params.match) { screen = 'map'; params = {}; }
+  }
   const my = ++token; busy(true);
   try {
     if (screen !== 'title') await ready;
@@ -165,22 +179,28 @@ async function go(screen, params = {}) {
   if (my !== token) return;
   await show(screen, params, my, 0);
 }
+// 打完卻沒結算的場次（舊存檔，或最後一手存檔後就關掉）先補結算
+async function closeOver() { if (!save.match?.over || save.pending) return; try { await content(); G.close(save, save.match, C.VENUES.find(v => v.id === save.match.venue)?.targetScore); ctx.persist(); } catch (e) { console.error(e); } }
 async function show(screen, params, my, retry) {
-  let mod, err; const w = WIPE.has(screen) && cur && !calm() ? wipe() : null;
+  let mod, err;
   try { mod = await load(SCREENS[screen], retry); } catch (e) { err = e; }
-  await w?.shut; if (my !== token) { w?.open(); return; }
-  while (layers.length) layers[layers.length - 1].close();
+  if (my !== token) return;
+  const sweep = SWEEP.has(screen) && cur && cur !== screen && !calm();
+  // 舊畫面收尾時可能會清空自己，轉場墊底用的是先拍下的複本
+  const was = sweep ? app.querySelector('main:last-of-type') : null, ghost = was?.cloneNode(true), top = was?.scrollTop;
   try { fx?.skip(); cleanup?.(); } catch (e) { console.error(e); } cleanup = null;
+  while (layers.length) layers[layers.length - 1].close();
   if (cur === 'play' && !(screen === 'play' && ['match', 'boss', 'resume'].includes(params.mode))) { unlockTable?.(); unlockTable = null; }
   const replay = screen === 'play' && params.mode === 'replay', at = replay ? -1 : stack.findIndex(s => s.screen === screen && s.params.mode !== 'replay');
-  if (at >= 0) stack.length = at; if (screen === 'title') stack.length = 0; if (!stack.length && screen !== 'title') stack.push({ screen: 'title', params: {} });
-  stack.push({ screen, params }); cur = screen; sentinel();
-  const root = el(`<main class="a-screen a-s-${screen}${w ? '' : ' a-enter'}" tabindex="-1" aria-label="${NAMES[screen]}"></main>`);
-  app.replaceChildren(root); document.title = screen === 'title' ? '河牌夜' : `${NAMES[screen]}｜河牌夜`; $('#boot')?.remove(); busy(false);
+  if (at >= 0) stack.length = at; for (let i = stack.length; i--;) if (passing(stack[i])) stack.splice(i, 1);
+  if (params.under) { stack.push(params.under); delete params.under; } if (screen === 'title') stack.length = 0; if (!stack.length && screen !== 'title') stack.push({ screen: 'title', params: {} });
+  stack.push({ screen, params }); cur = screen; document.body.dataset.screen = screen; if (screen === 'tutorial') learned = !!save.stats.tutorial; sentinel();
+  const root = el(`<main class="a-screen a-s-${screen}${sweep ? ' a-sweep' : ' a-enter'}" tabindex="-1" aria-label="${NAMES[screen]}"></main>`);
+  old?.remove(); old = ghost; if (old) { const o = old; o.inert = true; o.classList.add('a-old'); o.classList.remove('a-enter', 'a-sweep'); app.replaceChildren(o); o.scrollTop = top; app.append(root, el('<div class="a-edge" aria-hidden="true"><i></i><i></i></div>')); const end = e => { if (e && e.target !== root) return; o.remove(); app.querySelector('.a-edge')?.remove(); root.classList.remove('a-sweep'); }; root.addEventListener('animationend', end); setTimeout(end, 1200); } else app.replaceChildren(root);
+  document.title = screen === 'title' ? '河牌夜' : `${NAMES[screen]}｜河牌夜`; $('#boot')?.remove(); busy(false);
   if (!err) try { cleanup = await mod.mount(root, ctx, params); if (my !== token && !root.isConnected) { cleanup?.(); cleanup = null; } } catch (e) { err = e; }
   if (err && my === token) broken(root, screen, params, err, retry);
   else root.focus({ preventScroll: true });
-  w?.open();
 }
 function broken(root, screen, params, err, retry) {
   console.error(err);
@@ -190,15 +210,13 @@ function broken(root, screen, params, err, retry) {
 }
 function back() { if (layers.length) return layers[layers.length - 1].close(); if (stack.length < 2) return go('title'); stack.pop(); const s = stack.pop(); go(s.screen, s.params); }
 // 手機的返回鍵／手勢：用一格瀏覽紀錄接住，先關疊層，再退回上一個畫面
-let armed = false;
+let armed = !!history.state?.river;
 function sentinel() { if (armed || (stack.length < 2 && !layers.length)) return; try { history.pushState({ river: 1 }, ''); armed = true; } catch { /* 內嵌環境不支援 */ } }
-addEventListener('popstate', () => { armed = false; if (layers.length || stack.length > 1) { back(); setTimeout(sentinel, 0); } });
+addEventListener('popstate', e => { armed = !!e.state?.river; if (armed) return;                 // 往前一頁：不動作
+  const quit = !layers.length && cur === 'drill' && app.querySelector('main:last-of-type [data-do=quit]'); if (quit) { quit.click(); sentinel(); return; }      // 特訓一輪中：跟畫面上的離開鍵一樣先問
+  if (layers.length || stack.length > 1) { back(); setTimeout(sentinel, 0); } });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { if (layers.length) { e.preventDefault(); layers[layers.length - 1].close(); } } });
 let busyT; function busy(on) { clearTimeout(busyT); if (on) busyT = setTimeout(() => $('#busy').hidden = false, 350); else $('#busy').hidden = true; }
-function wipe() {
-  const n = el('<div class="a-wipe" aria-hidden="true"><i></i><i></i><i></i></div>'); document.body.append(n);
-  return { shut: wait(230), open() { n.classList.add('out'); setTimeout(() => n.remove(), 320); } };
-}
 // 同一場生涯只讓一個分頁打，避免重複領獎或蓋掉進度；分頁關掉會自動放開
 function lockTable() {
   if (unlockTable || !navigator.locks) return true;
@@ -217,7 +235,7 @@ addEventListener('click', e => {
   const s = b.dataset.sfx ?? 'tap'; if (s) ctx.sfx(s);
 }, true);
 for (const e of ['pointerdown', 'keydown', 'click']) addEventListener(e, () => { heard = true; audio?.unlock(); }, { capture: true, passive: true });
-store.onOtherTab(() => { stale = true; if (store.pull(save) === 'reset') { hands.length = 0; reloadHands(); } });
+store.onOtherTab(isSave => { if (!isSave) { store.pullSettings(settings); audio?.setVolumes(settings); applySpeed(); return; } stale = true; if (store.pull(save) === 'reset') { hands.length = 0; reloadHands(); } });
 addEventListener('pagehide', () => { try { store.saveSettings(settings); store.saveSave(save); } catch { /* 盡力 */ } });
 
 // ---------- 啟動：先畫標題，其他模組等畫面閒下來才一個一個載入 ----------

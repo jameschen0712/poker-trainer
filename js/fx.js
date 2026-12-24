@@ -197,9 +197,10 @@ export function flip(el, faceHtml = '', o = {}) {
     t.fin(() => { el.innerHTML = faceHtml; el.style.zIndex = z; });
     if (!(w > 0 && h > 0)) return;
     el.style.zIndex = 6;
-    el.innerHTML = `<div class="fx-flip" style="width:${w}px;height:${h}px"><div class="fx-fit fx-back">${back}<b class="fx-glint"><i></i></b></div><div class="fx-fit fx-front">${faceHtml}<b class="fx-glint"><i></i></b></div></div>`;
+    const q = o.slow ? 1.75 : 1; // 慢翻會放大：先用大尺寸畫，再縮到原大小，放大時才不會糊
+    el.innerHTML = `<div class="fx-flip" style="width:${w * q}px;height:${h * q}px;margin:${(h - h * q) / 2}px ${(w - w * q) / 2}px"><div class="fx-fit fx-back">${back}<b class="fx-glint"><i></i></b></div><div class="fx-fit fx-front">${faceHtml}<b class="fx-glint"><i></i></b></div></div>`;
     const f = el.firstChild, [g1, g2] = f.querySelectorAll('.fx-glint i');
-    const P = (r, s = 1, y = 0, tilt = 0) => `perspective(${w * 9}px) translate3d(0,${y}px,0) rotate(${tilt}deg) scale(${s}) rotateY(${r}deg)`;
+    const P = (r, s = 1, y = 0, tilt = 0) => `perspective(${w * 9}px) translate3d(0,${y}px,0) rotate(${tilt}deg) scale3d(${s / q},${s / q},${s / q}) rotateY(${r}deg)`;
     const glint = (n, ms, delay = 0) => t.anim(n, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(260%) skewX(-18deg)' }], ms, { delay, easing: 'ease-in-out' });
     if (o.slow) {
       // 河牌：抬起、掀一角、忍住、再翻
@@ -466,7 +467,7 @@ const BANNERS = {
     L.forEach((c, i) => t.anim(c, [{ opacity: 0, transform: `scale(4) rotate(${i % 2 ? 14 : -16}deg)`, easing: E.slam }, { opacity: 1, transform: `scale(.9) rotate(${i % 2 ? 4 : -7}deg)`, offset: .62, easing: 'ease-out' }, { opacity: 1, transform: `scale(1) rotate(${i % 2 ? 2 : -4}deg)` }], 270, { delay: 170 + i * gap }));
     await t.wait(170 + (L.length - 1) * gap + 165);
     hit(o);
-    t.anim(q('.fx-flash'), { opacity: [.75, 0] }, 180);
+    t.anim(q('.fx-flash'), { opacity: [.28, 0] }, 200);
     shake(2.4); burst(q('.fx-title'), 'spark', { n: 54 });
     if (o.sub) t.anim(q('.fx-sub'), [{ opacity: 0, transform: X('60px') }, { opacity: 1, transform: X('0px') }], 200, { delay: 100, easing: E.out });
     t.anim(q('.fx-mid'), { transform: ['scale(1)', 'scale(1.06)'] }, 800, { easing: 'ease-out' });
@@ -674,6 +675,9 @@ export function speech(seatEl, text, o = {}) {
     await t.anim(g, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.92)' }], 200, { easing: 'ease-in' });
   }, async t => { const g = make(t); await t.anim(g, { opacity: [0, 1, 1, 0], offset: [0, .06, .93, 1] }, ms); });
 }
+
+// 收起正在顯示的對話框（結果要出現時讓位）
+export function hush() { for (const t of [...bubbles.keys()]) t.end(); }
 
 // ---------- 星星 ----------
 export function starReveal(els, o = {}) {

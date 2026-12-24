@@ -38,7 +38,7 @@ with sync_playwright() as p:
         if s['p'] in ('none', 'nav') or s['p'].startswith('a-') or s['p'] == 'settle':
             try:
                 b = pg.locator('#layers button:visible, .a-s-play button:visible') if s['p'] == 'settle' or s.get('layer') else None
-                if b and b.count(): counts['settle'] += 1; b.nth(b.count() - 1 if r < .7 else 0).click(timeout=900, force=True); pg.wait_for_timeout(120)
+                if b and b.count(): counts['settle'] += 1; pg.evaluate("exit => { const top = document.querySelector('#layers')?.lastElementChild || document.querySelector('.a-s-play'); const b = [...top.querySelectorAll('button')].filter(x => x.offsetParent && !x.disabled), out = b.filter(x => x.matches('[data-r],[data-x]')); const l = exit && out.length ? out : b; l[Math.floor(Math.random() * l.length)]?.click(); }", r < .7); pg.wait_for_timeout(120)
                 elif s['p'] != 'settle': mode = start(); pg.evaluate('p => { ctx.go("play", p); }', mode); pg.wait_for_timeout(250)
                 else: pg.wait_for_timeout(100); pg.mouse.click(180, 400)
             except Exception as e:
@@ -60,7 +60,7 @@ with sync_playwright() as p:
                 else: mode = {'mode': 'free'}
                 pg.evaluate('p => { ctx.go("play", p); }', mode); pg.wait_for_function('window.tbl', timeout=15000)
             elif r < .03: counts['resize'] += 1; w, h = R.choice(SIZES); pg.set_viewport_size({'width': w, 'height': h})
-            elif r < .038: counts['leave'] += 1; pg.keyboard.press('Escape'); pg.locator('.t-top [data-do=leave]').click(timeout=800, force=True)
+            elif r < .038: counts['leave'] += 1; pg.keyboard.press('Escape'); pg.locator('.t-top [data-do=ranks]').click(timeout=800, force=True); pg.keyboard.press('Escape'); pg.locator('.t-top [data-do=leave]').click(timeout=800, force=True)
             elif r < .12:
                 counts['spam'] += 1; v = pg.viewport_size
                 for _ in range(R.randint(4, 12)): pg.mouse.click(R.randint(60, v['width'] - 2), R.randint(60, v['height'] - 2))
