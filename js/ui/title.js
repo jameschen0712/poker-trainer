@@ -17,7 +17,7 @@ export function mount(root, ctx) {
   const { save, settings } = ctx; let amb = null, on = true;
   root.innerHTML = `<div class="a-bg">${titleArt()}</div><div class="a-lights" aria-hidden="true"></div><canvas class="a-amb" aria-hidden="true"></canvas><div class="a-tshade"></div>
     <div class="a-title"><div class="a-ttop"><button class="a-me" data-go="collection"></button><button class="a-iconbtn" data-act="mute"></button><button class="a-iconbtn" data-go="settings" aria-label="設定">${icon('gear')}</button></div>
-    <h1 class="a-logo">${logo()}</h1><div class="a-tmenu"></div></div>`;
+    <h1 class="a-logo">${logo()}</h1><div class="a-tmenu"></div><div class="a-acct"></div></div>`;
   const menu = root.querySelector('.a-tmenu'), me = root.querySelector('.a-me'), mute = root.querySelector('[data-act=mute]');
   const quiet = () => !settings.music && !settings.sfx;
   function draw() {
@@ -30,16 +30,20 @@ export function mount(root, ctx) {
       ? `<button class="btn primary a-go" data-act="start" data-sfx="open"><b>開始</b><small>雨下得很大，巷口有一桌牌</small></button><div class="a-tquick"><button class="btn ghost small" data-go="play">自由桌</button><button class="btn ghost small" data-go="drill">特訓場</button></div>`
       : `<button class="btn primary a-go" data-act="${fresh ? 'start' : 'next'}" data-sfx="open"><b>${fresh ? '開始生涯' : n.label}</b><small>${fresh ? '新的劇情與五個場景' : n.text}</small></button><div class="a-tgrid">${MENU.map(([s, i, t]) => `<button class="btn ghost" data-go="${s}">${icon(i)}<span>${t}</span></button>`).join('')}</div>`;
   }
+  const C = ctx.cloud, acct = root.querySelector('.a-acct');
+  function who() { const u = C.st.user, l = C.linked(); acct.innerHTML = u ? `<p class="a-synced">${icon(C.st.phase === 'ok' ? 'check' : 'info')}<span>${C.st.phase === 'busy' ? '同步中' : C.st.phase === 'ok' ? '紀錄已同步' : '等網路恢復再同步'}</span></p>` : l && !C.st.ready ? '' : `<button class="btn ghost small" data-act="login">${icon('user')}<span>用 Google 登入，換手機也接得上</span></button>`; }
+  who(); const off = C.on(who), pre = setTimeout(() => C.prepare().catch(() => {}), 2500);
   let busy = false; const dark = lights(root); draw(); ctx.ready.then(draw); ctx.music('title');
   import('../fx.js').then(fx => { if (on) amb = fx.ambient('title', root.querySelector('canvas')); }).catch(() => {});
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { go, act } = b.dataset;
     if (go) return ctx.go(go, go === 'play' ? { mode: 'free' } : {});
+    if (act === 'login') return C.login();
     if (act === 'mute') { if (quiet()) { settings.music = settings.keepMusic ?? .6; settings.sfx = settings.keepSfx ?? .9; } else { settings.keepMusic = settings.music; settings.keepSfx = settings.sfx; settings.music = settings.sfx = 0; } ctx.persist(); return draw(); }
     if (act === 'start') { if (busy) return; busy = true; try { if (await begin(ctx) === false && on) { draw(); ctx.music('title'); } } finally { busy = false; } return; }
     if (act === 'next') { const n = nextStep(save); if (n.kind === 'done') return ctx.go('map', { focus: true }); b.disabled = true; await enter(ctx, n.kind, n.v); b.disabled = false; }
   });
-  return () => { on = false; amb?.stop(); dark(); };
+  return () => { off(); clearTimeout(pre); on = false; amb?.stop(); dark(); };
 }
 async function begin(ctx) {
   const { STORY } = await import('../content.js');

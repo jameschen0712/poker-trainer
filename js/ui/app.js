@@ -19,6 +19,7 @@
    go('map', {start:true}) 直接開打下一場；第一次做完教學後 go('map') 也會直接進第一場 */
 import * as G from '../game.js';
 import * as store from '../store.js';
+import { createAccount } from './account.js';
 
 const $ = q => document.querySelector(q);
 const app = $('#app'), mods = {};
@@ -53,12 +54,13 @@ const ctx = {
   save, settings, hands, ready, el, esc,
   store,
   bump: (k, n = 1) => G.bump(save, k, n), peak: (k, v) => G.peak(save, k, v),
-  persist() { try { const n = checkAch(); store.saveSettings(settings); store.saveSave(save); audio?.setVolumes(settings); applySpeed(); announce(n); warnMemory(); } catch (e) { console.error(e); } },
+  persist() { try { const n = checkAch(); store.saveSettings(settings); store.saveSave(save); audio?.setVolumes(settings); applySpeed(); announce(n); warnMemory(); ctx.cloud?.later(); } catch (e) { console.error(e); } },
   async addHand(h) {
     if (hands.some(x => x.id === h.id)) return [];
     hands.unshift(h); await content().catch(() => {});
     try { countHand(h); } catch (e) { console.error(e); }
     const got = checkAch(); store.saveSave(save); announce(got);
+    ctx.cloud.later();
     try { await store.put([h]); warnMemory(); } catch (e) { console.error(e); ctx.toast(store.isFull(e) ? '儲存空間滿了，這手沒有存進去。請到設定匯出備份，再清出空間' : '這手沒有存成功，請到設定匯出備份', 'info', 4200); }
     return got;
   },
@@ -75,6 +77,7 @@ const ctx = {
   music(id) { track = id; audio?.music(id); },
   sfx(name, o) { audio?.sfx(name, o); },
 };
+ctx.cloud = createAccount({ store, save, settings, hands, ask: (...a) => ask(...a), toast: (...a) => toast(...a), redraw: () => { ctx.persist(); if (!layers.length && ['title', 'map', 'settings', 'collection'].includes(document.body.dataset.screen)) go(document.body.dataset.screen); }, busy: () => ['play', 'tutorial', 'drill'].includes(document.body.dataset.screen) });
 export default ctx;
 function warnMemory() { const s = store.status(), kind = s.full ? 'full' : 'private'; if (!opened || s.ok || warned === kind) return; warned = kind; toast(s.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。請到設定匯出備份，再清出空間' : '這個瀏覽器不能存檔（可能是無痕模式），關掉網頁後紀錄會消失', 'info', 5200); }
 
@@ -244,7 +247,7 @@ async function warm() {
   try {
     const m = JSON.parse(document.querySelector('script[type=importmap]')?.textContent || '{}').imports || {};
     if (navigator.connection?.saveData) return;
-    await Promise.all(Object.values(m).map(u => new URL(u, document.baseURI).href).filter(u => !performance.getEntriesByName(u).length).map(u => fetch(u, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => {})));
+    await Promise.all(Object.values(m).filter(u => !u.includes('/vendor/')).map(u => new URL(u, document.baseURI).href).filter(u => !performance.getEntriesByName(u).length).map(u => fetch(u, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => {})));
   } catch { /* 沒抓到就照舊用到再載 */ }
 }
 
