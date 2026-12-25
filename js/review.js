@@ -144,6 +144,7 @@ function post(s, a, i, L, styleOf, iters) {
     }
     if (loss < (last ? -tight : 0) && !stn) return E('ok', `這次加注是半賭他會棄，算得過去，但${ev > 0 ? '跟注' : '棄牌'}比較穩。`, alt);
     let g = grade(loss, pot); if (g === 'good' || g === 'ok') g = 'minor';
+    if (eq > fair + .05 && !last && loss < Math.max(25, pot * .02)) return E('ok', `${win}，跟注和加注差不多。加注能收更多，但也會嚇跑比你差的牌。`, { t: 'call' }, loss);
     return eq > fair + .05 ? E(last ? g : 'minor', `${win}，但加注後比你差的會走、比你好的會留下，跟注就好。`, { t: 'call' }, loss) : E(g, `${win}。${stn ? they + '，' : '對手已經下注說他有牌，'}這時硬加注很難把他嚇跑。`, alt, Math.max(loss, pot * .07));
   }
   const b = top(o.bets.filter(x => x !== mine || o.bets.length === 1 || eq < fair)) || mine, rec = b && { t: 'raise', to: b.to }, value = eq > fair + .12;
