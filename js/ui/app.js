@@ -20,6 +20,7 @@
 import * as G from '../game.js';
 import * as store from '../store.js';
 import { createAccount } from './account.js';
+import { createUsage, kind } from '../usage.js';
 
 const $ = q => document.querySelector(q);
 const app = $('#app'), mods = {};
@@ -39,6 +40,7 @@ const fxReady = load('../fx.js').then(m => { fx = m; applySpeed(); }).catch(() =
 const content = async () => C ||= await load('../content.js');
 const art = async () => Art ||= await load('../art/cards.js');
 
+const usage = createUsage({ device: kind() });
 const save = store.loadSave(), settings = store.loadSettings(), hands = [];
 let track, stale = false, warned = '', opened = false;
 const applySpeed = () => fx?.speed({ normal: 1, fast: 1.6, turbo: 2.6 }[settings.speed] || 1);
@@ -51,24 +53,25 @@ async function reloadHands() { try { const l = await store.all(), have = new Set
 
 // ---------- ctx ----------
 const ctx = {
-  save, settings, hands, ready, el, esc,
+  save, settings, hands, ready, el, esc, usage,
   store,
   bump: (k, n = 1) => G.bump(save, k, n), peak: (k, v) => G.peak(save, k, v),
   persist() { try { const n = checkAch(); store.saveSettings(settings); store.saveSave(save); audio?.setVolumes(settings); applySpeed(); announce(n); warnMemory(); ctx.cloud?.later(); } catch (e) { console.error(e); } },
   async addHand(h) {
     if (hands.some(x => x.id === h.id)) return [];
     hands.unshift(h); await content().catch(() => {});
-    try { countHand(h); } catch (e) { console.error(e); }
+    usage.add('hand'); try { countHand(h); } catch (e) { console.error(e); }
     const got = checkAch(); store.saveSave(save); announce(got);
     ctx.cloud.later();
     try { await store.put([h]); warnMemory(); } catch (e) { console.error(e); ctx.toast(store.isFull(e) ? '儲存空間滿了，這手沒有存進去。請到設定匯出備份，再清出空間' : '這手沒有存成功，請到設定匯出備份', 'info', 4200); }
     return got;
   },
   async refresh() { await reloadHands(); store.pull(save); },
-  markReview(h) { if (!h || h.rv) return; h.rv = 1; ctx.bump('reviews'); ctx.persist(); Promise.resolve(store.put([h])).catch(() => {}); },
+  markReview(h) { if (!h || h.rv) return; h.rv = 1; ctx.bump('reviews'); usage.add('review'); ctx.persist(); Promise.resolve(store.put([h])).catch(() => {}); },
   go, back, toast, confirm: ask, topbar, overlay,
   story: async (lines, o) => { try { return await (await load('./story.js')).play(lines, ctx, o); } catch (e) { console.error(e); } },
   async settle(match, result, o = {}) {
+    if (!match.counted) usage.add(match.kind === 'boss' ? 'boss' : 'match');
     try { await content(); countMatch(match, result); ctx.persist(); } catch (e) { console.error(e); }
     try { return await (await load('./settle.js')).show(match, result, ctx, o); }
     catch (e) { console.error(e); const s = result.win !== undefined ? (result.win ? '你贏了這場單挑' : '這場單挑輸了') : `這場拿到 ${result.stars} 顆星`; return await ask(`${s}，決策分 ${result.score}。`, { ok: '再打一場', cancel: '回地圖' }) ? 'retry' : 'map'; }
@@ -200,7 +203,7 @@ async function show(screen, params, my, retry) {
   const replay = screen === 'play' && params.mode === 'replay', at = replay ? -1 : stack.findIndex(s => s.screen === screen && s.params.mode !== 'replay');
   if (at >= 0) stack.length = at; for (let i = stack.length; i--;) if (passing(stack[i])) stack.splice(i, 1);
   if (params.under) { stack.push(params.under); delete params.under; } if (screen === 'title') stack.length = 0; if (!stack.length && screen !== 'title') stack.push({ screen: 'title', params: {} });
-  stack.push({ screen, params }); cur = screen; document.body.dataset.screen = screen; if (screen === 'tutorial') learned = !!save.stats.tutorial; sentinel();
+  stack.push({ screen, params }); cur = screen; document.body.dataset.screen = screen; if (['drill', 'tutorial'].includes(screen) || replay) usage.add(replay ? 'replay' : screen); if (screen === 'tutorial') learned = !!save.stats.tutorial; sentinel();
   const root = el(`<main class="a-screen a-s-${screen}${sweep ? ' a-sweep' : ' a-enter'}" tabindex="-1" aria-label="${NAMES[screen]}"></main>`);
   old?.remove(); old = ghost; if (old) { const o = old; o.inert = true; o.classList.add('a-old'); o.classList.remove('a-enter', 'a-sweep'); app.replaceChildren(o); o.scrollTop = top; app.append(root, el('<div class="a-edge" aria-hidden="true"><i></i><i></i></div>')); const end = e => { if (e && e.target !== root) return; o.remove(); app.querySelector('.a-edge')?.remove(); root.classList.remove('a-sweep'); }; root.addEventListener('animationend', end); setTimeout(end, 1200); } else app.replaceChildren(root);
   document.title = screen === 'title' ? '河牌夜' : `${NAMES[screen]}｜河牌夜`; $('#boot')?.remove(); busy(false);
@@ -254,6 +257,13 @@ async function warm() {
   } catch { /* 沒抓到就照舊用到再載 */ }
 }
 
+// ---------- 匿名統計（內容見 usage.js） ----------
+let active = Date.now(), away = 0; for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { active = Date.now(); }, { capture: true, passive: true });
+setInterval(() => { if (!document.hidden && Date.now() - active < 120000) usage.add('min'); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { away = Date.now(); usage.flush(true); } else if (Date.now() - away > 1800000) usage.add('open'); });
+addEventListener('pagehide', () => { usage.flush(true); });
+function startUsage() { if (usage.needTell()) { toast('遊戲會匿名統計使用次數，不記名字和手牌。可以在設定關掉', 'info', 6000); usage.told(); } usage.add('open'); }
+
 // ---------- 新版本 ----------
 // 加到主畫面或一直開著的分頁會停在舊版。回到前景時看一下線上的版本碼，不同就在回標題或地圖時順便換新，不打斷牌局
 const verOf = html => html.match(/<script type="importmap">([^]*?)<\/script>/)?.[1] || ''; let newer = '', looked = Date.now();
@@ -268,6 +278,7 @@ document.addEventListener('visibilitychange', lookNew); setInterval(lookNew, 600
 const bootParams = new URLSearchParams(location.search);
 if (bootParams.has('debug')) window.ctx = ctx;
 go(bootParams.get('screen') || 'title', { mode: bootParams.get('mode') || undefined, venue: bootParams.get('venue') || undefined });
+setTimeout(startUsage, 2500);
 content().then(() => ctx.persist()).catch(() => {});
 (async () => {
   await Promise.all([ready, audioReady, fxReady]); await wait(900); await warm();

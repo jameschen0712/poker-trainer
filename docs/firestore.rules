@@ -2,9 +2,38 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 每個人只能讀寫自己的紀錄，其他一律拒絕
+    // 管理者的 uid 只填在 Firebase 主控台，這份公開檔案不放
+    function owner() { return request.auth != null && request.auth.uid == 'OWNER_UID'; }
+    function num(v) { return v is int && v >= 0 && v <= 100000; }
+    function day(v) { return v is string && v.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'); }
+    function device(v) { return v in ['ios', 'android', 'pc']; }
+
+    // 每個人只能讀寫自己的紀錄
     match /users/{uid}/{doc=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // 匿名使用統計：可以寫入固定格式，只有管理者能讀
+    match /stats/{id} {
+      function ok(d) {
+        return d.keys().hasOnly(['id', 'day', 'first', 'device', 'open', 'min', 'hand', 'match', 'boss', 'drill', 'tutorial', 'review', 'replay'])
+          && d.keys().size() == 13 && d.id is string && d.id.matches('^[a-z0-9]{16}$') && id == d.id + '_' + d.day
+          && day(d.day) && day(d.first) && d.first <= d.day && device(d.device)
+          && num(d.open) && num(d.min) && num(d.hand) && num(d.match) && num(d.boss) && num(d.drill) && num(d.tutorial) && num(d.review) && num(d.replay);
+      }
+      allow read: if owner();
+      allow create, update: if ok(request.resource.data);
+    }
+
+    // 意見回饋：只能新增，不能改別人的；只有管理者能讀
+    match /feedback/{id} {
+      function ok(d) {
+        return d.keys().hasOnly(['day', 'again', 'pay', 'text', 'hands', 'device']) && d.keys().size() == 6
+          && id.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}_[a-z0-9]{16}$') && day(d.day) && device(d.device) && num(d.hands)
+          && d.again in ['yes', 'maybe', 'no'] && d.pay in ['yes', 'maybe', 'no'] && d.text is string && d.text.size() <= 500;
+      }
+      allow read: if owner();
+      allow create: if ok(request.resource.data);
     }
   }
 }

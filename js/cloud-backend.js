@@ -12,3 +12,4 @@ export const updateProgress = (uid, f) => F.runTransaction(db, async t => { cons
 export const getChunk = async (uid, id) => { const s = await F.getDoc(H(uid, id)); return s.exists() ? s.data() : null; };
 export const putChunk = (uid, id, data) => F.setDoc(H(uid, id), data);
 export const dropChunks = async (uid, keep) => { const all = await F.getDocs(F.collection(db, 'users', uid, 'hands')); for (const d of all.docs) if (!keep(d.data())) await F.deleteDoc(d.ref); };
+export const listAll = async name => (await F.getDocs(F.collection(db, name))).docs.map(d => d.data());   // 管理頁用；規則只准管理者讀

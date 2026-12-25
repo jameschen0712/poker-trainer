@@ -11,6 +11,7 @@ function lights(root) {
   put(); addEventListener('resize', put); return () => removeEventListener('resize', put);
 }
 import { icon, badge, titleOf, nextStep, enter } from './shell-kit.js';
+import { openFeedback } from './feedback.js';
 
 const MENU = [['map', 'career', '生涯'], ['play', 'table', '自由桌'], ['drill', 'drill', '特訓場'], ['notes', 'book', '牌譜']];
 export function mount(root, ctx) {
@@ -31,14 +32,15 @@ export function mount(root, ctx) {
       : `<button class="btn primary a-go" data-act="${fresh ? 'start' : 'next'}" data-sfx="open"><b>${fresh ? '開始生涯' : n.label}</b><small>${fresh ? '新的劇情與五個場景' : n.text}</small></button><div class="a-tgrid">${MENU.map(([s, i, t]) => `<button class="btn ghost" data-go="${s}">${icon(i)}<span>${t}</span></button>`).join('')}</div>`;
   }
   const C = ctx.cloud, acct = root.querySelector('.a-acct');
-  function who() { const u = C.st.user, l = C.linked(); acct.innerHTML = u ? `<p class="a-synced">${icon(C.st.phase === 'ok' ? 'check' : 'info')}<span>${C.st.phase === 'busy' ? '同步中' : C.st.phase === 'ok' ? '紀錄已同步' : '等網路恢復再同步'}</span></p>` : l && !C.st.ready ? '' : `<button class="btn ghost small" data-act="login">${icon('user')}<span>用 Google 登入，換手機也接得上</span></button>`; }
+  function who() { const u = C.st.user, l = C.linked(); acct.innerHTML = u ? `<p class="a-synced">${icon(C.st.phase === 'ok' ? 'check' : 'info')}<span>${C.st.phase === 'busy' ? '同步中' : C.st.phase === 'ok' ? '紀錄已同步' : '等網路恢復再同步'}</span></p>` : l && !C.st.ready ? '' : `<button class="btn ghost small" data-act="login">${icon('user')}<span>用 Google 登入，換手機也接得上</span></button>`; if (ctx.hands.length >= 10) acct.insertAdjacentHTML('beforeend', '<button class="a-fblink" data-act="feedback">說說你的想法</button>'); }
   who(); const off = C.on(who), pre = setTimeout(() => C.prepare().catch(() => {}), 2500);
-  let busy = false; const dark = lights(root); draw(); ctx.ready.then(draw); ctx.music('title');
+  let busy = false; const dark = lights(root); draw(); ctx.ready.then(() => { draw(); if (on) who(); }); ctx.music('title');
   import('../fx.js').then(fx => { if (on) amb = fx.ambient('title', root.querySelector('canvas')); }).catch(() => {});
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { go, act } = b.dataset;
     if (go) return ctx.go(go, go === 'play' ? { mode: 'free' } : {});
     if (act === 'login') return C.login();
+    if (act === 'feedback') return openFeedback(ctx);
     if (act === 'mute') { if (quiet()) { settings.music = settings.keepMusic ?? .6; settings.sfx = settings.keepSfx ?? .9; } else { settings.keepMusic = settings.music; settings.keepSfx = settings.sfx; settings.music = settings.sfx = 0; } ctx.persist(); return draw(); }
     if (act === 'start') { if (busy) return; busy = true; try { if (await begin(ctx) === false && on) { draw(); ctx.music('title'); } } finally { busy = false; } return; }
     if (act === 'next') { const n = nextStep(save); if (n.kind === 'done') return ctx.go('map', { focus: true }); b.disabled = true; await enter(ctx, n.kind, n.v); b.disabled = false; }

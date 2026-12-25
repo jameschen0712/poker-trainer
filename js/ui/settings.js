@@ -3,6 +3,7 @@ import { GLOSSARY, TIPS } from '../content.js';
 import { portrait } from '../art/characters.js';
 import { STYLES } from '../range.js';
 import { icon, CHARS, met } from './shell-kit.js';
+import { openFeedback } from './feedback.js';
 
 const LEVEL = { easy: '新手', mid: '中階', hard: '高手' };
 export function mount(root, ctx, params) {
@@ -26,6 +27,7 @@ export function mount(root, ctx, params) {
     <section class="panel"><h2>學習</h2><div class="a-row"><button class="btn" data-act="tut">${save.stats.tutorial ? '重看教學' : '看教學'}</button><button class="btn" data-act="gloss">術語表</button></div></section>
     <section class="panel"><h2>我的紀錄</h2><p class="${st.ok ? 'dim' : 'a-warn'}">${st.ok ? `目前有 ${hands.length} 手牌，${C.st.user ? '雲端也有一份。' : '存在這個瀏覽器裡。清除瀏覽器資料會一起刪掉，登入帳號或匯出備份比較保險。'}` : st.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。先匯出備份，再清出一些空間。' : '這個瀏覽器現在不能存檔（可能是無痕模式），關掉網頁後紀錄會消失。想留著的話，請先匯出備份。'}</p>${st.ok && hands.length - settings.backup >= 300 ? `<p class="a-warn">上次備份後又打了 ${hands.length - settings.backup} 手。</p>` : ''}
     <div class="a-row"><button class="btn primary" data-act="export">匯出備份</button><button class="btn" data-act="import">匯入備份</button></div><input type="file" accept=".json,application/json" hidden><button class="btn ghost a-del" data-act="clear">${icon('trash')}刪除全部紀錄</button></section>
+    <section class="panel"><h2>幫忙改進</h2><div class="a-row"><button class="btn" data-act="feedback">說說你的想法</button></div><label class="a-set a-use"><span>匿名使用統計<small>只記每天玩幾次、幾分鐘，不記名字、帳號和手牌</small></span><input type="checkbox" role="switch" data-usage ${ctx.usage.isOn() ? 'checked' : ''}></label></section>
     <p class="a-fine">河牌夜只有虛擬籌碼，不能儲值、不能換錢。<br>檢討依勝率、底池賠率和簡化的起手牌範圍判斷，不是精確解。</p>`; account();
   }
   draw();
@@ -33,6 +35,7 @@ export function mount(root, ctx, params) {
   col.addEventListener('change', async e => {
     const t = e.target;
     if (t.dataset.v === 'sfx') ctx.sfx('chips');
+    if (t.dataset.usage !== undefined) { ctx.usage.set(t.checked); ctx.sfx('tap'); }
     if (t.dataset.b) { settings[t.dataset.b] = t.checked; ctx.persist(); ctx.sfx('tap'); }
     if (t.type === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; await restore(f); }
   });
@@ -75,13 +78,13 @@ export function mount(root, ctx, params) {
     if (d.speed) { settings.speed = d.speed; ctx.persist(); col.querySelectorAll('[data-speed]').forEach(x => { x.setAttribute('aria-selected', x === b); x.setAttribute('aria-pressed', x === b); }); }
     else if (d.seat) seat(+d.seat);
     else if (d.act === 'login') C.login(); else if (d.act === 'sync') C.sync(); else if (d.act === 'logout') { if (await ctx.confirm('要登出嗎？\n紀錄會留在這台裝置，之後的牌不會再同步。', { ok: '登出' })) await C.logout(); }
-    else if (d.act === 'tut') ctx.go('tutorial'); else if (d.act === 'gloss') glossary();
+    else if (d.act === 'tut') ctx.go('tutorial'); else if (d.act === 'gloss') glossary(); else if (d.act === 'feedback') openFeedback(ctx);
     else if (d.act === 'export') exportFile(); else if (d.act === 'import') col.querySelector('[type=file]').click();
     else if (d.act === 'clear') {
       if (!await ctx.confirm(`要刪除全部 ${hands.length} 手牌、生涯進度和成就嗎？${C.linked() ? '\n雲端和其他裝置上的也會一起刪掉。' : ''}\n刪掉就救不回來，建議先匯出備份。`, { ok: '繼續刪除', danger: true })) return;
       if (!await ctx.confirm('最後確認：真的全部刪除？', { ok: '全部刪除', danger: true })) return;
       try { await store.clear(); } catch { return ctx.toast('沒有刪除成功，請再試一次', 'info'); }
-      hands.length = 0; store.resetSave(save); C.erased(); settings.backup = 0; settings.back = 'wave'; settings.skin = null; ctx.persist(); draw(); ctx.toast('已全部刪除', 'trash');
+      hands.length = 0; store.resetSave(save); C.erased(); ctx.usage.forget(); settings.backup = 0; settings.back = 'wave'; settings.skin = null; ctx.persist(); draw(); ctx.toast('已全部刪除', 'trash');
     }
   });
   if (params.open === 'glossary') glossary();
