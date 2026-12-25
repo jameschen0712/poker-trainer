@@ -52,6 +52,6 @@ async function begin(ctx) {
 function askNew(ctx) {
   return new Promise(done => {
     let v = null; const n = ctx.el(`<div class="a-modal" role="alertdialog" aria-modal="true" tabindex="-1" aria-label="你打過德州撲克嗎"><div class="panel a-ask"><p>你打過德州撲克嗎？<br>沒打過的話，阿德會帶你走一遍，大約兩分鐘。</p><div class="a-row"><button class="btn ghost" data-v="0">我會，開打</button><button class="btn primary" data-v="1" autofocus>第一次，教我</button></div></div></div>`);
-    const close = ctx.overlay(n, () => done(v)); n.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v === '1'; close(); } else if (e.target === n) close(); });
+    const close = ctx.overlay(n, () => done(v)); n.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v === '1'; close(); } });
   });
 }

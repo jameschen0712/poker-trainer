@@ -59,7 +59,7 @@ export function settle(p, m, target = 80) {
 // 重打時把失誤改好，每個決定只給一次獎勵
 const RANK = { bad: 0, minor: 1, ok: 2, good: 3 };
 export function replayReward(p, handId, j, oldG, newG) {
-  const key = `${handId}:${j}`, better = RANK[newG] > RANK[oldG] && RANK[newG] >= 2; p.fixed ||= {};
+  const key = `${handId}:${j}`, better = RANK[oldG] < 2 && RANK[newG] >= 2; p.fixed ||= {};
   if (!better || p.fixed[key]) return { better, xp: 0, ...addXp(p, 0) };
   p.fixed[key] = 1; const ks = Object.keys(p.fixed); if (ks.length > 3000) delete p.fixed[ks[0]];
   bump(p, 'fixed'); return { better, xp: 15, ...addXp(p, 15) };
