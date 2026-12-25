@@ -4,6 +4,7 @@ import { createEngine } from './audio-synth.js';
 
 const AHEAD = .9, TICK = 140;           // 預排 0.9 秒：主執行緒短暫忙碌（算勝率）也不會斷拍
 const vol = { music: .6, sfx: .9 };
+const bufs = new Map();                 // 合成好的取樣，重建時沿用，不用重算
 let eng = null, ctx = null, want = null, cur = null, token = 0, timer = 0, ten = 0, paused = false, unlockedAt = -1e9, listening = false;
 
 const quiet = (f) => (...a) => { try { return f(...a); } catch { return undefined; } };
@@ -16,41 +17,76 @@ function boot() {
   if (!AC) return false;
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* 不支援 */ }
   try { ctx = new AC({ latencyHint: 'interactive' }); } catch { ctx = new AC(); }
-  eng = createEngine(ctx);
+  eng = createEngine(ctx, { bufs });
   eng.sfxBus.gain.value = square(vol.sfx); eng.musicVol.gain.value = square(vol.music);
-  ctx.onstatechange = quiet(() => { if (ctx.state === 'running') pump(); });
+  const c = ctx; c.onstatechange = quiet(() => { if (c !== ctx) return; if (c.state === 'running') pump(); else if (c.state === 'interrupted' && IOS) away = true; });   // interrupted＝來電、Siri
   return true;
 }
+// ---------- 切出去再回來（做法沿用《汪汪倖存者》踩過的坑） ----------
+// 1. iPhone 回到前景常常「狀態是 running、其實沒聲音」，叫醒沒用，要整個重建。
+// 2. 重建只能在 touchend／click 裡做，pointerdown 裡建的會是靜音的。
+// 3. 切走又馬上切回來時，suspend 可能比 resume 晚生效，要等它做完。
+// 4. 新的 AudioContext 時鐘從 0 開始，跟時間有關的紀錄全部跟著引擎換新。
+const IOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && typeof document !== 'undefined' && 'ontouchend' in document;
+let stale = false, away = false, sleeping = null, tries = 0, probe = 0, tell = null;
+const setStale = (v) => { if (stale === v) return; stale = v; const on = v && !!want && vol.music > 0; try { tell?.(on); } catch { /* 畫面的事不影響聲音 */ } };
+/** 需要玩家點一下才能恢復聲音時會呼叫 f(true)，恢復後 f(false) */
+export const onNeedTap = (f) => { tell = f; };
+
 function wake() {
-  if (!ctx || paused || hidden() || ctx.state === 'running' || ctx.state === 'closed') return;
-  ctx.resume()?.catch?.(() => {});
+  if (!ctx || paused || hidden()) return;
+  const c = ctx;
+  (sleeping || Promise.resolve()).then(quiet(() => {
+    if (c !== ctx || paused || hidden() || c.state === 'closed') return;
+    if (c.state === 'running') pump(); else c.resume()?.then?.(pump, () => {});
+  }));
 }
-// iOS 從背景或通話回來，偶爾狀態寫著 running 但時鐘不走、完全沒聲音：重新暫停再叫醒
-let probe = 0;
+// 點過之後看時鐘有沒有真的在走；沒有就標記，下一次點擊重建
 function check() {
-  if (!ctx) return; const t = ctx.currentTime; clearTimeout(probe);
-  probe = setTimeout(quiet(() => { if (!paused && !hidden() && ctx.state === 'running' && ctx.currentTime === t) ctx.suspend().then(() => ctx.resume()).catch(() => {}); }), 600);
+  if (!ctx) return; const c = ctx, t = c.currentTime; clearTimeout(probe);
+  probe = setTimeout(quiet(() => { if (c === ctx && !paused && !hidden() && (c.state !== 'running' || c.currentTime === t)) setStale(true); }), 700);
+}
+function blip() { const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); }
+function rebuild() {
+  const old = ctx, at = cur && { id: cur.id, bar: cur.bar }; clearTimeout(timer); timer = 0; token++;
+  eng = ctx = cur = null; sleeping = null; if (old) old.onstatechange = null;
+  try { if (old && old.state !== 'closed') old.close()?.catch?.(() => {}); } catch { /* 已經關了 */ }
+  if (!boot()) return;
+  unlockedAt = performance.now(); blip(); ctx.resume()?.catch?.(() => {});
+  setStale(false); tries = 0; begin(at && at.id === want ? Math.max(0, at.bar - 1) : 0); check();
+}
+function gesture(e) {
+  if (!ctx || paused || hidden()) return;
+  const soft = IOS && e?.type === 'pointerdown';                    // iPhone 按下的瞬間還不算解鎖手勢
+  if (stale || ctx.state === 'closed') { if (!soft) rebuild(); return; }
+  if (ctx.state === 'running') { tries = 0; return; }
+  unlockedAt = performance.now(); blip(); wake();
+  if (!soft && ++tries >= 3) rebuild(); else if (!soft) check();
+}
+function back() {
+  if (!ctx || hidden()) return;
+  if (away && IOS) { away = false; setStale(true); }
+  away = false; wake(); if (!stale) check();
 }
 function listen() {
   if (listening || typeof document === 'undefined') return;
   listening = true;
-  // iOS 來電／鎖屏後狀態會變成 interrupted，下一次觸控再叫醒
-  for (const e of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(e, quiet(wake), { passive: true, capture: true });
-  document.addEventListener('visibilitychange', quiet(() => (hidden() ? rest() : (wake(), pump(), check()))));
-  addEventListener('pagehide', quiet(rest));
-  addEventListener('pageshow', quiet(() => { wake(); pump(); check(); }));
+  for (const e of ['pointerdown', 'touchend', 'click', 'keydown']) document.addEventListener(e, quiet(gesture), { passive: true, capture: true });
+  document.addEventListener('visibilitychange', quiet(() => (hidden() ? rest() : back())));
+  addEventListener('pagehide', quiet(rest)); addEventListener('pageshow', quiet(back));
 }
-function rest() { clearTimeout(timer); timer = 0; if (ctx?.state === 'running') ctx.suspend()?.catch?.(() => {}); }
+function rest() {
+  clearTimeout(timer); timer = 0; clearTimeout(probe); if (!ctx) return;
+  if (!paused) away = true;
+  if (ctx.state === 'running') { const p = Promise.resolve(ctx.suspend()).catch(() => {}); sleeping = p; p.then(() => { if (sleeping === p) sleeping = null; }); }
+}
 
-/** 在使用者手勢（pointerdown/click）的處理函式裡呼叫；可重複呼叫。 */
-export const unlock = quiet(() => {
+/** 在使用者手勢（pointerdown/click）的處理函式裡呼叫，並把事件傳進來；可重複呼叫。 */
+export const unlock = quiet((e) => {
+  if (!eng && IOS && e?.type === 'pointerdown') return;             // iPhone 等手指放開（click）再建立
   if (!boot()) return;
   listen();
-  if (ctx.state !== 'running' && !paused) {
-    unlockedAt = performance.now();
-    const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0);
-    wake();
-  }
+  if (ctx.state !== 'running' && !paused && !stale) { unlockedAt = performance.now(); blip(); wake(); }
   if (want && !cur) begin();
 });
 
@@ -75,13 +111,13 @@ function fadeOut(d, sec) {
   g.setTargetAtTime(0, t, sec / 4);
   setTimeout(quiet(() => d.stop()), sec * 1000 + 1500);
 }
-function begin() {
+function begin(from = 0) {
   const id = want, my = ++token;
   if (id && vol.music && cur?.id === id) return;
   if (!id || !vol.music) { if (cur) { fadeOut(cur, 1.2); cur = null; } return; }
   const jobs = eng.needs(id);
   const step = quiet(() => {
-    if (my !== token) return;
+    if (my !== token || !eng) return;
     const t0 = performance.now();
     while (jobs.length && performance.now() - t0 < 5) jobs.pop()();
     if (jobs.length) { setTimeout(step, 4); return; }
@@ -89,7 +125,7 @@ function begin() {
     cur = eng.deck(id);
     eng.setTonic(cur.song.tonic);
     const t = ctx.currentTime + .12;
-    Object.assign(cur, { bar: 0, at: t, queue: [] });
+    Object.assign(cur, { bar: from, at: t, queue: [] });
     cur.out.gain.setValueAtTime(0, t); cur.out.gain.linearRampToValueAtTime(1, t + 1.5);
     applyTension();
     pump();
@@ -136,7 +172,7 @@ export const setVolumes = quiet((v = {}) => {
 });
 
 export const suspend = quiet(() => { paused = true; if (ctx) rest(); });
-export const resume = quiet(() => { paused = false; wake(); pump(); });
+export const resume = quiet(() => { paused = false; wake(); });
 
 export const SFX_NAMES = ['shuffle', 'deal', 'flip', 'chip', 'chips', 'check', 'call', 'raise', 'allin', 'fold', 'turn', 'win', 'bigwin', 'lose', 'good', 'combo', 'bad', 'star', 'level', 'unlock', 'tap', 'open', 'close', 'tick', 'timeup', 'heartbeat', 'boss', 'reveal'];
-export const _debug = () => ({ state: ctx?.state, want, playing: cur?.id, bar: cur?.bar, voices: eng?.voiceCount(), queued: cur?.queue.length });
+export const _debug = () => ({ state: ctx?.state, want, playing: cur?.id, bar: cur?.bar, voices: eng?.voiceCount(), queued: cur?.queue.length, stale, ctx });

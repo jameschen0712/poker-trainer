@@ -105,8 +105,7 @@ const RAW = {
 function loop(x) { const n = SR / 2, y = x.slice(0, x.length - n); for (let i = 0; i < n; i++) { const k = i / n; y[i] = x[i] * Math.sqrt(k) + x[y.length + i] * Math.sqrt(1 - k); } return y; }
 const VARIANTS = { chip: 6, paper: 4, slide: 2, hat: 3, shk: 2, brush: 2, snap: 2, riffle: 2 };
 
-export function createEngine(ctx, { rnd = Math.random, offline = false } = {}) {
-  const bufs = new Map();
+export function createEngine(ctx, { rnd = Math.random, offline = false, bufs = new Map() } = {}) {
   const toBuf = (x) => { const b = ctx.createBuffer(1, x.length, SR); b.getChannelData(0).set(x); return b; };
   const memo = (k, f) => { let b = bufs.get(k); if (!b) bufs.set(k, b = toBuf(f())); return b; };
   // 取樣每 4 個半音做一個，其餘用播放速率補
