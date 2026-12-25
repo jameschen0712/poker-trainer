@@ -34,7 +34,7 @@ export const el = html => { const t = document.createElement('template'); t.inne
 // ---------- 模組載入：失敗可重試，壞掉的畫面不影響其他畫面 ----------
 const load = (path, retry = 0) => mods[path] ||= import(path + (retry ? `?r=${retry}` : '')).catch(e => { delete mods[path]; throw e; });
 let audio = null, fx = null, C = null, Art = null, heard = false;
-const audioReady = load('../audio.js').then(m => { audio = m; audio.setVolumes(settings); if (track !== undefined) audio.music(track); if (heard) audio.unlock(); }).catch(() => {});
+const audioReady = load('../audio.js').then(m => { audio = m; audio.setVolumes(settings); if (track !== undefined) audio.music(track); audio.onNeedTap(soundTip); if (heard) audio.unlock({ type: 'pointerdown' }); }).catch(() => {});
 const fxReady = load('../fx.js').then(m => { fx = m; applySpeed(); }).catch(() => {});
 const content = async () => C ||= await load('../content.js');
 const art = async () => Art ||= await load('../art/cards.js');
@@ -122,6 +122,8 @@ function checkAch() {
 function announce(list) { if (!list.length) return; for (const a of list) { const w = queue.find(q => q[3]); if (w) w[4].push(a.name); else queue.push(['', 'trophy', 3000, '新成就', [a.name]]); } if (!showing) nextToast(); ctx.sfx('unlock'); }
 
 // ---------- 提示 ----------
+// iPhone 切出去再回來，要點一下畫面聲音才會恢復；點哪裡都可以，不擋操作
+function soundTip(on) { document.querySelector('.a-sndtip')?.remove(); if (!on) return; const t = el('<div class="a-sndtip" role="status"><span>點一下畫面，恢復聲音</span></div>'); document.body.append(t); art().then(A => t.insertAdjacentHTML('afterbegin', A.icon('sound'))).catch(() => {}); }
 const queue = []; let showing = false;
 function toast(text, iconName, ms = 2200, label = '') { if (queue.some(q => q[0] === text) || queue.now === text) return; queue.push([text, iconName, ms, label]); if (!showing) nextToast(); }
 async function nextToast() {
@@ -237,7 +239,7 @@ addEventListener('click', e => {
   const b = e.target.closest?.('button,[role=button],summary,a'); if (!b || b.disabled) return;
   const s = b.dataset.sfx ?? 'tap'; if (s) ctx.sfx(s);
 }, true);
-for (const e of ['pointerdown', 'keydown', 'click']) addEventListener(e, () => { heard = true; audio?.unlock(); }, { capture: true, passive: true });
+for (const e of ['pointerdown', 'keydown', 'click']) addEventListener(e, ev => { heard = true; audio?.unlock(ev); }, { capture: true, passive: true });
 store.onOtherTab(isSave => { if (!isSave) { store.pullSettings(settings); audio?.setVolumes(settings); applySpeed(); return; } stale = true; if (store.pull(save) === 'reset') { hands.length = 0; reloadHands(); } });
 addEventListener('pagehide', () => { try { store.saveSettings(settings); store.saveSave(save); } catch { /* 盡力 */ } });
 
