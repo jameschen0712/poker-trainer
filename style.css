@@ -62,7 +62,7 @@ box-shadow:inset 0 -5px 0 var(--c2),inset 0 2px 0 #ffffff38,0 3px 0 #0a0a12;tran
 .a-broken{min-height:100%;display:grid;place-items:center;padding:24px}.a-broken .panel{max-width:380px;text-align:center}.a-broken h2{font-size:21px;margin-bottom:8px}.a-broken p{margin-bottom:18px;color:var(--dim)}
 
 /* ---------- 轉場：新畫面直接斜切蓋上來，舊畫面墊在底下，中間沒有全暗 ---------- */
-.a-enter{animation:a-in .26s cubic-bezier(.16,1,.3,1)}
+.a-enter{animation:a-in .26s cubic-bezier(.16,1,.3,1)}.a-s-map.a-enter{animation-name:a-fade}/* 地圖有 fixed 的「下一步」列，進場不能用 transform */
 .a-old{pointer-events:none}.a-sweep{animation:a-sweep .24s cubic-bezier(.5,.1,.3,1)}@keyframes a-sweep{from{clip-path:polygon(-20% 0,-20% 0,-40% 100%,-40% 100%)}to{clip-path:polygon(-20% 0,120% 0,100% 100%,-40% 100%)}}
 .a-edge{position:fixed;inset:0;z-index:30;pointer-events:none;overflow:hidden}.a-edge i{position:absolute;inset:0 auto 0 0;width:9%;background:var(--amber);clip-path:polygon(60% 0,100% 0,40% 100%,0 100%);transform:translateX(-333%);animation:a-edge .24s cubic-bezier(.5,.1,.3,1) forwards}.a-edge i+i{background:#d42f45;margin-left:4%}@keyframes a-edge{to{transform:translateX(1222%)}}
 @keyframes a-in{from{opacity:0;transform:translateY(16px)}}@keyframes a-fade{from{opacity:0}}@keyframes a-pop{from{opacity:0;transform:scale(.8)}}@keyframes a-rise{from{transform:translateY(100%)}}

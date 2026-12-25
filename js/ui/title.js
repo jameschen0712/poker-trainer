@@ -22,7 +22,7 @@ export function mount(root, ctx) {
   const quiet = () => !settings.music && !settings.sfx;
   function draw() {
     if (!on) return;
-    const L = G.level(save.xp), first = !save.seen.prologue && !ctx.hands.length && !save.xp, n = nextStep(save), fresh = !save.seen.prologue;
+    const L = G.level(save.xp), first = !save.seen.prologue && !ctx.hands.length && !save.xp, n = nextStep(save), fresh = !save.seen.prologue || (!save.seen.asked && !save.stats.tutorial && !ctx.hands.length && !save.xp);
     me.innerHTML = `${badge(L.lv)}<span><b>${titleOf(L.lv)}</b><span class="bar"><i style="--v:${L.into / L.need}"></i></span></span>`;
     me.setAttribute('aria-label', `等級 ${L.lv}，${titleOf(L.lv)}，打開收藏`); me.hidden = first;
     mute.innerHTML = icon(quiet() ? 'mute' : 'sound'); mute.setAttribute('aria-label', quiet() ? '打開聲音' : '關閉聲音');
@@ -30,22 +30,28 @@ export function mount(root, ctx) {
       ? `<button class="btn primary a-go" data-act="start" data-sfx="open"><b>開始</b><small>雨下得很大，巷口有一桌牌</small></button><div class="a-tquick"><button class="btn ghost small" data-go="play">自由桌</button><button class="btn ghost small" data-go="drill">特訓場</button></div>`
       : `<button class="btn primary a-go" data-act="${fresh ? 'start' : 'next'}" data-sfx="open"><b>${fresh ? '開始生涯' : n.label}</b><small>${fresh ? '新的劇情與五個場景' : n.text}</small></button><div class="a-tgrid">${MENU.map(([s, i, t]) => `<button class="btn ghost" data-go="${s}">${icon(i)}<span>${t}</span></button>`).join('')}</div>`;
   }
-  const dark = lights(root); draw(); ctx.ready.then(draw); ctx.music('title');
+  let busy = false; const dark = lights(root); draw(); ctx.ready.then(draw); ctx.music('title');
   import('../fx.js').then(fx => { if (on) amb = fx.ambient('title', root.querySelector('canvas')); }).catch(() => {});
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { go, act } = b.dataset;
     if (go) return ctx.go(go, go === 'play' ? { mode: 'free' } : {});
     if (act === 'mute') { if (quiet()) { settings.music = settings.keepMusic ?? .6; settings.sfx = settings.keepSfx ?? .9; } else { settings.keepMusic = settings.music; settings.keepSfx = settings.sfx; settings.music = settings.sfx = 0; } ctx.persist(); return draw(); }
-    if (act === 'start') return begin(ctx);
+    if (act === 'start') { if (busy) return; busy = true; try { if (await begin(ctx) === false && on) { draw(); ctx.music('title'); } } finally { busy = false; } return; }
     if (act === 'next') { const n = nextStep(save); if (n.kind === 'done') return ctx.go('map', { focus: true }); b.disabled = true; await enter(ctx, n.kind, n.v); b.disabled = false; }
   });
   return () => { on = false; amb?.stop(); dark(); };
 }
 async function begin(ctx) {
   const { STORY } = await import('../content.js');
-  ctx.music('alley'); await ctx.story(STORY.prologue, { venue: 'alley' });
-  ctx.save.seen.prologue = 1; ctx.persist();
+  if (!ctx.save.seen.prologue) { ctx.music('alley'); await ctx.story(STORY.prologue, { venue: 'alley' }); ctx.save.seen.prologue = 1; ctx.persist(); }
   if (ctx.save.stats.tutorial) return ctx.go('map', { focus: true });
-  const learn = await ctx.confirm('你打過德州撲克嗎？\n沒打過的話，阿德會帶你走一遍，大約兩分鐘。', { ok: '第一次，教我', cancel: '我會，開打' });
-  ctx.go(learn ? 'tutorial' : 'map', learn ? {} : { start: true });
+  const learn = await askNew(ctx); if (learn === null) return false;   // Esc、上一頁、點旁邊：只關掉詢問，留在標題
+  ctx.save.seen.asked = 1; ctx.persist(); ctx.go(learn ? 'tutorial' : 'map', learn ? {} : { start: true });
+}
+// 三種結果：true 要教學、false 會打、null 沒回答
+function askNew(ctx) {
+  return new Promise(done => {
+    let v = null; const n = ctx.el(`<div class="a-modal" role="alertdialog" aria-modal="true" tabindex="-1" aria-label="你打過德州撲克嗎"><div class="panel a-ask"><p>你打過德州撲克嗎？<br>沒打過的話，阿德會帶你走一遍，大約兩分鐘。</p><div class="a-row"><button class="btn ghost" data-v="0">我會，開打</button><button class="btn primary" data-v="1" autofocus>第一次，教我</button></div></div></div>`);
+    const close = ctx.overlay(n, () => done(v)); n.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v === '1'; close(); } else if (e.target === n) close(); });
+  });
 }

@@ -629,10 +629,12 @@ const bubbles = new Map(); // task -> rect
 const lap = (a, b) => max(0, min(a.r, b.r) - max(a.l, b.l)) * max(0, min(a.b, b.b) - max(a.t, b.t));
 export function speech(seatEl, text, o = {}) {
   if (!seatEl || !String(text ?? '')) return Promise.resolve();
-  const make = t => {
+  // 緊的版面：放不下就換窄一點、多折一行再試
+  const make = t => { if (!o.strict) return build(t); for (const mw of [0, 138, 112, 92]) { const g = build(t, mw); if (g) return g; } return null; };
+  const build = (t, mw = 0) => {
     if (isEl(seatEl)) t.own(seatEl, 'speech');
     const g = t.add('fx-speech', `<p></p><svg class="fx-tail" viewBox="0 0 26 20"><path d="M3 0Q8 10 5 18Q17 12 23 0" fill="${CREAM}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/><path d="M1.5 0H24.5" stroke="${CREAM}" stroke-width="4"/></svg>`);
-    g.firstChild.textContent = text;
+    g.firstChild.textContent = text; if (mw) g.style.maxWidth = mw + 'px';
     if (g.offsetHeight > 50) { const q = document.createRange(); q.selectNodeContents(g.firstChild); g.style.width = Math.ceil(q.getBoundingClientRect().width) + 33 + 'px'; }
     const w = g.offsetWidth, h = g.offsetHeight, s = box(seatEl), W = innerWidth, H = innerHeight, G = 15, M = 8;
     const hw = s.w / 2, hh = s.h / 2, seat = { l: s.x - hw, r: s.x + hw, t: s.y - hh, b: s.y + hh };
@@ -643,19 +645,25 @@ export function speech(seatEl, text, o = {}) {
       if (r.width && r.height && r.bottom > 0 && r.top < H) bad.push({ l: r.left - 4, r: r.right + 4, t: r.top - 4, b: r.bottom + 4 });
     }
     const soft = [...document.querySelectorAll('[data-fx-soft]')].filter(e => e !== seatEl && !(isEl(seatEl) && (e.contains(seatEl) || seatEl.contains(e)))).map(e => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; });
-    const cand = [];
-    for (const k of [0, .3, -.3]) cand.push(['top', s.x - w / 2 + k * w, seat.t - h - G], ['bottom', s.x - w / 2 + k * w, seat.b + G]);
+    const cand = [], limit = o.reach ?? 60;   // 離說話者太遠就不算數
+    for (const k of [0, .3, -.3, .42, -.42]) cand.push(['top', s.x - w / 2 + k * w, seat.t - h - G], ['bottom', s.x - w / 2 + k * w, seat.b + G]);
     cand.push(['right', seat.r + G, s.y - h / 2], ['left', seat.l - G - w, s.y - h / 2]);
+    if (o.strict) for (const k of [0, .4, -.4]) cand.push(['left', seat.l + 10 - w, s.y - h / 2 + k * h], ['right', seat.r - 10, s.y - h / 2 + k * h]);   // 半身像兩側本來就有留白
+    for (const k of [.35, -.35]) cand.push(['right', seat.r + G, s.y - h / 2 + k * h], ['left', seat.l - G - w, s.y - h / 2 + k * h]);
     for (const r of bad) cand.push(['top', s.x - w / 2, r.t - h - 2], ['bottom', s.x - w / 2, r.b + 2]);
     let best = null;
     cand.forEach(([side, x, y], i) => {
       const l = clamp(x, M, max(M, W - w - M)), tp = clamp(y, M, max(M, H - h - M)), r = { l, t: tp, r: l + w, b: tp + h };
       let c = i * 2 + hypot(l - x, tp - y) * 2 + lap(r, seat) * 1 + hypot(l + w / 2 - s.x, tp + h / 2 - s.y) * .5;
       for (const q of bad) c += lap(r, q) * 40;
-      for (const q of soft) c += lap(r, q) * .3;
+      for (const q of soft) c += lap(r, q) * (o.strict ? 40 : .3);
       for (const q of bubbles.values()) c += lap(r, q) * 20;
       if (!best || c < best.c) best = { c, side, r };
     });
+    if (o.strict) {   // 會蓋到別人或離太遠：寧可不說
+      const r = best.r, gap = max(seat.l - r.r, r.l - seat.r, seat.t - r.b, r.t - seat.b, 0), hitArea = [...bad, ...soft].reduce((a, q) => a + lap(r, q), 0);
+      if (gap > limit || hitArea > w * h * .03 || lap(r, seat) > w * h * .25) { g.remove(); return null; }
+    }
     const { side, r } = best, tail = g.querySelector('.fx-tail'), v = side === 'top' || side === 'bottom';
     g.style.left = r.l + 'px'; g.style.top = r.t + 'px';
     const tx = clamp(s.x - r.l, 24, w - 24), ty = clamp(s.y - r.t, 18, h - 18);
@@ -669,11 +677,11 @@ export function speech(seatEl, text, o = {}) {
   };
   const ms = o.ms || clamp(1500 + [...String(text)].length * 45, 1700, 2600);
   return run(async t => {
-    const g = make(t);
+    const g = make(t); if (!g) return;
     await t.anim(g, [{ opacity: 0, transform: 'scale(.2) rotate(-8deg)' }, { opacity: 1, transform: 'scale(1.1) rotate(2deg)', offset: .6 }, { opacity: 1, transform: 'scale(1)' }], 200, { easing: 'ease-out' });
     await t.wait(ms);
     await t.anim(g, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.92)' }], 200, { easing: 'ease-in' });
-  }, async t => { const g = make(t); await t.anim(g, { opacity: [0, 1, 1, 0], offset: [0, .06, .93, 1] }, ms); });
+  }, async t => { const g = make(t); if (!g) return; await t.anim(g, { opacity: [0, 1, 1, 0], offset: [0, .06, .93, 1] }, ms); });
 }
 
 // 收起正在顯示的對話框（結果要出現時讓位）

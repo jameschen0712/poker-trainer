@@ -236,7 +236,7 @@ export function mount(root, ctx, params = {}) {
   // ── 頂列 ──
   function top() {
     const g = replay ? null : M, sc = g ? (g.dec ? G.matchScore(g) : '–') : sess.wt ? Math.round(sess.pts / sess.wt) : '–';
-    view.top({ title: replay ? '重打' : boss ? `單挑 ${CHARS[V.boss].name}` : M ? V.name : '自由桌', count: replay ? '換個打法' : M ? `第 ${Math.min(M.hands, M.played + (ended ? 0 : 1)) || 1} / ${M.hands} 手` : `第 ${sess.n + (ended ? 0 : 1)} 手`, score: sc, combo,
+    view.top({ solo: boss && !replay, title: replay ? '重打' : boss ? CHARS[V.boss].name : M ? V.name : '自由桌', count: replay ? '換個打法' : M ? `第 ${Math.min(M.hands, M.played + (ended ? 0 : 1)) || 1} / ${M.hands} 手` : `第 ${sess.n + (ended ? 0 : 1)} 手`, score: sc, combo,
       lamps: M && !boss ? Array.from({ length: M.hands }, (_, i) => M.lamps?.[i] || (i < M.played ? 'none' : i === M.played ? 'now' : '')) : null, tug: boss ? M.stacks : null, vs: boss ? CHARS[V.boss].name : '' });
   }
   // 自由桌未完成的手牌只歸一個分頁；另一個分頁照樣能打，只是不接手、也不寫那份存檔
@@ -355,7 +355,7 @@ export function mount(root, ctx, params = {}) {
   async function finish(t, quick = false) {
     phase = 'finish'; panel.wait('', false); const heroIn = !S.P[0].folded, lv = S.P.map((p, i) => i).filter(i => !S.P[i].folded), last = S.actions.at(-1);
     if (!quick) {
-      const n0 = D?.n ?? 0; view.made(''); panel.wait(S.runout ? '全下，等牌翻開' : S.showdown ? '比牌' : '', false);
+      const n0 = D?.n ?? 0; view.made(''); panel.wait(S.runout && n0 < 5 ? '全下，等牌翻開' : S.showdown ? '比牌' : '', false);
       let d = { ...snap(S), pot: potOf(S), allin: S.P.map(p => p.allin && S.runout), n: S.runout ? Math.min(n0, 5) : S.showdown ? 5 : [0, 3, 4, 5][S.street], hot: null, win: [], tone: [], said: S.P.map((p, i) => p.folded && i ? '棄牌' : ''), up: S.P.map((_, i) => i === 0), stack: S.P.map((p, i) => p.stack - S.won[i]), eq: [] };
       view.show(d);
       if (S.showdown) {
@@ -494,7 +494,7 @@ export function mount(root, ctx, params = {}) {
     if (dead || turbo() || !i || !view.seats[i] || document.hidden || Math.random() > p) return; const now = performance.now(); if (sayBusy || now < sayAt && !force) return;
     const list = LINES[cidOf(players[i], i)]?.[ev]; if (!list?.length) return;
     sayBusy = true; sayAt = now + (set.speed === 'fast' ? 9000 : 7000); const a = view.seats[i].querySelector('.t-av');
-    Promise.race([fx.speech(a, list[Math.floor(Math.random() * list.length)], { avoid: '.t-top,.t-board,.t-pot,.t-hero,.t-panel,.t-end,.t-plate,.t-bet.show,.t-guide:not([hidden]),.t-win:not([hidden]),.t-seat .t-hole' }), new Promise(r => setTimeout(r, 4000))]).catch(() => {}).then(() => { sayBusy = false; });
+    Promise.race([fx.speech(a, list[Math.floor(Math.random() * list.length)], { strict: true, reach: 52, avoid: '.t-top,.t-board .t-card:has(svg),.t-pot,.t-hero,.t-panel,.t-end,.t-plate,.t-bet.show,.t-guide:not([hidden]),.t-win:not([hidden]),.t-seat:not(.out) .t-hole,.t-said.show' }), new Promise(r => setTimeout(r, 4000))]).catch(() => {}).then(() => { sayBusy = false; });
   }
   function chatter(i, rec) {
     if (replay) return; const k = boss ? 1.8 : 1, pot = potOf(S);
