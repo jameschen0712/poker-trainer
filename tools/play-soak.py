@@ -38,7 +38,7 @@ with sync_playwright() as p:
         if s['p'] in ('none', 'nav') or s['p'].startswith('a-') or s['p'] == 'settle':
             try:
                 b = pg.locator('#layers button:visible, .a-s-play button:visible') if s['p'] == 'settle' or s.get('layer') else None
-                if b and b.count(): counts['settle'] += 1; pg.evaluate("exit => { const top = document.querySelector('#layers')?.lastElementChild || document.querySelector('.a-s-play'); const b = [...top.querySelectorAll('button')].filter(x => x.offsetParent && !x.disabled), out = b.filter(x => x.matches('[data-r],[data-x]')); const l = exit && out.length ? out : b; l[Math.floor(Math.random() * l.length)]?.click(); }", r < .7); pg.wait_for_timeout(120)
+                if b and b.count(): counts['settle'] += 1; pg.evaluate("exit => { const top = document.querySelector('#layers')?.lastElementChild || document.querySelector('.a-s-play'); if (!top) return; const b = [...top.querySelectorAll('button')].filter(x => x.offsetParent && !x.disabled), out = b.filter(x => x.matches('[data-r],[data-x]')); const l = exit && out.length ? out : b; l[Math.floor(Math.random() * l.length)]?.click(); }", r < .7); pg.wait_for_timeout(120)
                 elif s['p'] != 'settle': mode = start(); pg.evaluate('p => { ctx.go("play", p); }', mode); pg.wait_for_timeout(250)
                 else: pg.wait_for_timeout(100); pg.mouse.click(180, 400)
             except Exception as e:
