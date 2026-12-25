@@ -69,12 +69,13 @@ export function saveSettings(s) { pullSettings(s); const ok = write(KEY, { ...s,
 
 // ---------- 進度 ----------
 const SAVE = 'poker-save', obj = x => x && typeof x === 'object' && !Array.isArray(x);
-const PEAK = /^(combo|drillCombo|starsTotal|bosses|level|stars|best|max.*|first.*)$/;   // 取最大值，其他數字是累加
+const PEAK = /^(combo|drillCombo|starsTotal|bosses|level|stars|best|lv|run|heat|max.*|first.*)$/;   // 取最大值，其他數字是累加
 let base = null, epoch = null;
 export function merge(b, mine, theirs, key = '') {
   const same = (x, y) => x === y || JSON.stringify(x) === JSON.stringify(y);
-  if (same(mine, theirs) || same(mine, b)) return theirs; if (same(theirs, b)) return mine;
+  if (same(mine, b)) return theirs; if (same(theirs, b)) return mine;
   if (key === 'match' || key === 'pending') return mine;
+  if (key === 'seen' || key === 'fixed' || key === 'ach') return best(theirs, mine);              // 有沒有過的標記，不累加
   if (typeof mine === 'number' && typeof theirs === 'number') return PEAK.test(key) || typeof b !== 'number' && b !== undefined || mine > 1e11 ? Math.max(mine, theirs) : Math.max(0, theirs + mine - (b || 0));
   if (typeof mine === 'boolean') return mine || !!theirs;
   if (obj(mine) && obj(theirs)) { const o = {}; for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) { const v = merge(obj(b) ? b[k] : undefined, mine[k], theirs[k], k); if (v !== undefined) o[k] = v; } return o; }
@@ -105,6 +106,11 @@ export function pull(p) {
   base = copy(theirs); return 'merged';
 }
 export function saveSave(p) { pull(p); p.updated = Math.max(Date.now(), (base?.updated || 0) + 1); const ok = write(SAVE, { epoch, save: p }); base = copy(p); return ok; }
+/** 套用雲端合併結果：snap 是送出時的樣子，同步途中又玩到的部分會保留 */
+export function applyCloud(p, snap, merged) {
+  pull(p); const { match, pending } = p, now = copy(p); now.match = now.pending = null;
+  replace(p, normalize(merge(snap, now, copy(merged)))); p.match = match; p.pending = pending; return saveSave(p);
+}
 /** 整份換掉（刪除紀錄、還原備份），其他分頁會跟著換 */
 export function resetSave(p, q = fresh()) { try { localStorage.removeItem('poker-free-hand'); } catch { /* 無痕模式 */ } epoch = newEpoch(); replace(p, normalize(copy(q))); p.updated = Date.now(); base = copy(p); return write(SAVE, { epoch, save: p }); }
 export const onOtherTab = f => addEventListener('storage', e => { if (e.key === SAVE || e.key === KEY) f(e.key === SAVE); });

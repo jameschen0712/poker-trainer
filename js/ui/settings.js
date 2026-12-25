@@ -11,16 +11,22 @@ export function mount(root, ctx, params) {
   const slider = (k, t, i) => `<label class="a-set a-slide">${icon(i)}<span>${t}</span><input type="range" min="0" max="100" step="5" value="${Math.round(settings[k] * 100)}" data-v="${k}" style="--p:${settings[k] * 100}%"><output>${Math.round(settings[k] * 100)}</output></label>`;
   const sw = (k, t, sub) => `<label class="a-set"><span>${t}<small>${sub}</small></span><input type="checkbox" role="switch" data-b="${k}" ${settings[k] ? 'checked' : ''}></label>`;
   const col = el('<div class="a-col a-sets"></div>'); root.append(ctx.topbar('設定'), col);
+  const C = ctx.cloud, ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '剛剛' : m < 60 ? `${m} 分鐘前` : m < 1440 ? `${Math.round(m / 60)} 小時前` : `${Math.round(m / 1440)} 天前`; };
+  function account() {
+    const s = C.st, u = s.user, n = col.querySelector('.a-account'); if (!n) return;
+    n.innerHTML = '<h2>我的帳號</h2>' + (u ? `<p><b>${esc(u.name)}</b><br><span class="dim">${esc(u.email)}</span></p><p class="${s.phase === 'error' || s.phase === 'offline' ? 'a-warn' : 'dim'}" role="status">${s.phase === 'busy' ? '同步中…' : s.phase === 'ok' ? `已同步（${ago(s.at)}）。換手機登入同一個帳號，紀錄就會回來。` : s.msg || (s.phase === 'offline' ? '現在沒有網路。可以繼續玩，連上後會自動補上。' : '同步還沒成功，會自動再試。紀錄都還在這台裝置上。')}</p><div class="a-row"><button class="btn" data-act="sync" ${s.phase === 'busy' ? 'disabled' : ''}>立刻同步</button><button class="btn ghost" data-act="logout">登出</button></div>` : `<p class="dim">登入後，手牌、檢討、生涯進度和弱點都會跟著你。手機和電腦看到的是同一份，只有你自己讀得到。</p><button class="btn primary" data-act="login">${icon('user')}用 Google 登入</button>`);
+  }
+  C.prepare().catch(() => {}); const off = C.on(account);
   function draw() {
     const st = store.status();
-    col.innerHTML = `<section class="panel"><h2>聲音</h2>${slider('music', '音樂', 'music')}${slider('sfx', '音效', 'sound')}</section>
+    col.innerHTML = `<section class="panel a-account"></section><section class="panel"><h2>聲音</h2>${slider('music', '音樂', 'music')}${slider('sfx', '音效', 'sound')}</section>
     <section class="panel"><h2>打牌</h2><div class="a-set col"><span>速度</span><div class="a-tabs" role="group" aria-label="速度">${[['normal', '一般'], ['fast', '快'], ['turbo', '極速']].map(([k, t]) => `<button data-speed="${k}" aria-selected="${settings.speed === k}" aria-pressed="${settings.speed === k}">${t}</button>`).join('')}</div></div>
     ${sw('fastFold', '快速棄牌', '棄牌就發下一手，有失誤才停')}${sw('reveal', '結束後亮牌', '每手打完，看看大家拿什麼')}${sw('autoReview', '自動展開檢討', '每手結束直接打開，不用再點')}${sw('hints', '牌桌提示', '顯示對手風格和底池賠率')}</section>
     <section class="panel"><h2>自由桌的對手</h2><p class="dim">點一個位子換人，下一手開始生效。</p><div class="a-faces a-free">${settings.freeSeats.map((id, i) => `<button data-seat="${i}" aria-label="第 ${i + 1} 位：${CHARS[id].name}，點一下換人">${portrait(id)}<span>${CHARS[id].name}</span></button>`).join('')}</div></section>
     <section class="panel"><h2>學習</h2><div class="a-row"><button class="btn" data-act="tut">${save.stats.tutorial ? '重看教學' : '看教學'}</button><button class="btn" data-act="gloss">術語表</button></div></section>
-    <section class="panel"><h2>我的紀錄</h2><p class="${st.ok ? 'dim' : 'a-warn'}">${st.ok ? `目前有 ${hands.length} 手牌，存在這個瀏覽器裡。清除瀏覽器資料會一起刪掉，換手機也不會跟著走，記得偶爾匯出備份。` : st.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。先匯出備份，再清出一些空間。' : '這個瀏覽器現在不能存檔（可能是無痕模式），關掉網頁後紀錄會消失。想留著的話，請先匯出備份。'}</p>${st.ok && hands.length - settings.backup >= 300 ? `<p class="a-warn">上次備份後又打了 ${hands.length - settings.backup} 手。</p>` : ''}
+    <section class="panel"><h2>我的紀錄</h2><p class="${st.ok ? 'dim' : 'a-warn'}">${st.ok ? `目前有 ${hands.length} 手牌，${C.st.user ? '雲端也有一份。' : '存在這個瀏覽器裡。清除瀏覽器資料會一起刪掉，登入帳號或匯出備份比較保險。'}` : st.full ? '瀏覽器的儲存空間滿了，新的紀錄存不進去。先匯出備份，再清出一些空間。' : '這個瀏覽器現在不能存檔（可能是無痕模式），關掉網頁後紀錄會消失。想留著的話，請先匯出備份。'}</p>${st.ok && hands.length - settings.backup >= 300 ? `<p class="a-warn">上次備份後又打了 ${hands.length - settings.backup} 手。</p>` : ''}
     <div class="a-row"><button class="btn primary" data-act="export">匯出備份</button><button class="btn" data-act="import">匯入備份</button></div><input type="file" accept=".json,application/json" hidden><button class="btn ghost a-del" data-act="clear">${icon('trash')}刪除全部紀錄</button></section>
-    <p class="a-fine">河牌夜只有虛擬籌碼，不能儲值、不能換錢。<br>檢討依勝率、底池賠率和簡化的起手牌範圍判斷，不是精確解。</p>`;
+    <p class="a-fine">河牌夜只有虛擬籌碼，不能儲值、不能換錢。<br>檢討依勝率、底池賠率和簡化的起手牌範圍判斷，不是精確解。</p>`; account();
   }
   draw();
   col.addEventListener('input', e => { const k = e.target.dataset.v; if (!k) return; settings[k] = +e.target.value / 100; e.target.style.setProperty('--p', e.target.value + '%'); e.target.nextElementSibling.textContent = e.target.value; ctx.persist(); });
@@ -68,14 +74,16 @@ export function mount(root, ctx, params) {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.speed) { settings.speed = d.speed; ctx.persist(); col.querySelectorAll('[data-speed]').forEach(x => { x.setAttribute('aria-selected', x === b); x.setAttribute('aria-pressed', x === b); }); }
     else if (d.seat) seat(+d.seat);
+    else if (d.act === 'login') C.login(); else if (d.act === 'sync') C.sync(); else if (d.act === 'logout') { if (await ctx.confirm('要登出嗎？\n紀錄會留在這台裝置，之後的牌不會再同步。', { ok: '登出' })) await C.logout(); }
     else if (d.act === 'tut') ctx.go('tutorial'); else if (d.act === 'gloss') glossary();
     else if (d.act === 'export') exportFile(); else if (d.act === 'import') col.querySelector('[type=file]').click();
     else if (d.act === 'clear') {
-      if (!await ctx.confirm(`要刪除全部 ${hands.length} 手牌、生涯進度和成就嗎？\n刪掉就救不回來，建議先匯出備份。`, { ok: '繼續刪除', danger: true })) return;
+      if (!await ctx.confirm(`要刪除全部 ${hands.length} 手牌、生涯進度和成就嗎？${C.linked() ? '\n雲端和其他裝置上的也會一起刪掉。' : ''}\n刪掉就救不回來，建議先匯出備份。`, { ok: '繼續刪除', danger: true })) return;
       if (!await ctx.confirm('最後確認：真的全部刪除？', { ok: '全部刪除', danger: true })) return;
       try { await store.clear(); } catch { return ctx.toast('沒有刪除成功，請再試一次', 'info'); }
-      hands.length = 0; store.resetSave(save); settings.backup = 0; settings.back = 'wave'; settings.skin = null; ctx.persist(); draw(); ctx.toast('已全部刪除', 'trash');
+      hands.length = 0; store.resetSave(save); C.erased(); settings.backup = 0; settings.back = 'wave'; settings.skin = null; ctx.persist(); draw(); ctx.toast('已全部刪除', 'trash');
     }
   });
   if (params.open === 'glossary') glossary();
+  return off;
 }
