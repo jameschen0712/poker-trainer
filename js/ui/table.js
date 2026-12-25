@@ -482,8 +482,9 @@ export function mount(root, ctx, params = {}) {
     if (r?.xp) { sfx('good'); flyXp(); } else sfx('tap');
     endEl.hidden = false; setOpen(false); view.el.classList.add('ended'); readyAt = performance.now() + 300;
   }
-  function replayBack() {
-    flow.stop(); view.hideWin(); if (!home) return leaveTo(); const o = home; replay = null; home = null; players = o.players; S = o.S; sit(); D = snap(S); view.hero.classList.toggle('out', S.P[0].folded); showEnd(o.h, false); if (view.mode === 'port') setOpen(true);
+  async function showLv() { if (!pendingLv) return; const [a, b] = pendingLv; pendingLv = null; try { await wrap(Promise.race([ctx.levelUp(a, b), new Promise(r => setTimeout(r, 90000))])); } catch (e) { console.error(e); } }
+  async function replayBack() {
+    flow.stop(); view.hideWin(); panel.hide(); if (pendingLv) { await showLv(); if (dead) return; } if (!home) return leaveTo(); const o = home; replay = null; home = null; players = o.players; S = o.S; sit(); D = snap(S); view.hero.classList.toggle('out', S.P[0].folded); showEnd(o.h, false); if (view.mode === 'port') setOpen(true);
   }
 
   // ── 台詞與表情：只依公開資訊；新手偶爾會從表情洩底（刻意設計的教學點） ──
@@ -534,7 +535,7 @@ export function mount(root, ctx, params = {}) {
   // ── 離開 ──
   function leaveTo() { if (from === 'notes' || mode === 'replay') ctx.back(); else ctx.go(from || (M ? 'map' : 'title')); }
   async function leave() {
-    if (modal || dead) return; const mid = S && !S.done && !replay;
+    if (modal || dead) return; if (replay) return replayBack(); const mid = S && !S.done && !replay;
     if ((M && !M.over) || (mid && !S.P[0].folded)) { const ok = await wrap(ctx.confirm(M ? '先離開這場牌？進度會留著，下次從同一步接著打。' : '這手還沒打完，要離開嗎？下次會從這一步接著打。', { ok: '離開', cancel: '繼續打' })); if (!ok || dead) return; }
     leaveTo();
   }

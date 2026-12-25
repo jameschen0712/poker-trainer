@@ -184,7 +184,7 @@ export function mount(root, ctx, params = {}) {
   if (params.filter && TEST[params.filter]) mem.filter = params.filter;
   delete params.tab; delete params.filter;
   const W = el(`<div class="n-screen"><div class="a-tabs n-tabs" role="tablist"><button type="button" role="tab" data-tab="hands">手牌</button><button type="button" role="tab" data-tab="weak">弱點報告</button></div><div class="n-main"></div></div>`);
-  W.prepend(ctx.topbar('牌譜')); root.append(W);
+  W.prepend(ctx.topbar('牌譜', { onBack: () => { if (mem.fromWeak && mem.tab === 'hands') { mem = { ...mem, tab: 'weak', fromWeak: false }; render(); } else { mem.fromWeak = false; ctx.back(); } } })); root.append(W);
   const main = W.querySelector('.n-main'); let list = [], io = null;
   // 用版面座標算，不受轉場動畫的位移影響
   const topOf = e => { if (!e) return null; let y = -root.scrollTop; for (let x = e; x && x !== root; x = x.offsetParent) y += x.offsetTop; return y; };
@@ -194,7 +194,7 @@ export function mount(root, ctx, params = {}) {
     stopJob(); closeTerm(); io?.disconnect(); weakOff?.(); weakOff = null;
     W.querySelectorAll('[data-tab]').forEach(t => { const on = t.dataset.tab === mem.tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; });
     main.className = 'n-main ' + mem.tab;
-    if (mem.tab === 'weak') { main.innerHTML = ''; weakOff = weakView(main, ctx, { openHand: id => { mem = { ...mem, tab: 'hands', filter: 'all', venue: 'all', open: id, at: null, top: 0 }; render(); } }); root.scrollTop = 0; } else hands();
+    if (mem.tab === 'weak') { main.innerHTML = ''; weakOff = weakView(main, ctx, { openHand: id => { mem = { ...mem, tab: 'hands', filter: 'all', venue: 'all', open: id, at: null, top: 0, fromWeak: true }; render(); } }); root.scrollTop = 0; } else hands();
   }
   function hands() {
     const all = ctx.hands || [], n = all.length;
