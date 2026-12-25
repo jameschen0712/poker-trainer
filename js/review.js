@@ -2,7 +2,7 @@
 import { rebuild, legal, effPot, boardOf, act, clone, posOf, POSNAME } from './engine.js';
 import { preflopSpot, pctOf, rangesFor, equity, profile, sampler, pushRange, CA, CB } from './range.js';
 import { decide, raiseTo, preflopRaise, entered, facingAllin, options, inPos } from './bot.js';
-import { shuffled, rnd, RANKS } from './cards.js';
+import { shuffled, rnd, setRng, RANKS } from './cards.js';
 export const ST = ['翻牌前', '翻牌', '轉牌', '河牌'];
 const bb = x => { const v = Math.round(x / 10) / 10; return (Number.isInteger(v) ? v : v.toFixed(1)) + 'BB'; };
 const pc = x => Math.round(x * 100) + '%';
@@ -24,7 +24,14 @@ export function reviewHand(h, hero = 0, iters = 1500) {
 // 回傳 {g, why, best, loss, w, eq?, odds?, maxWin}
 // g: good 好 / ok 兩種都可以 / minor 小失誤 / bad 失誤；loss 是估計少賺的籌碼（100 = 1BB）；w 難度權重 .25～2
 // styleOf(座位) 可回傳玩家物件 {style, level}（建議，說明會考慮對手強弱）或只有風格字串
+// 同一手牌的同一個決定，每次評都要一樣：模擬用牌面算出來的固定亂數，評完換回去
 export function judge(s, a, styleOf, iters = 1500) {
+  let x = 2166136261; const mix = v => { x = Math.imul(x ^ (v + 1), 16777619) >>> 0; };
+  [...s.holes[s.toAct], ...boardOf(s), s.button, s.street, s.actions.length, s.curBet].forEach(mix);
+  const was = rnd; setRng(() => { x = (x + 0x6d2b79f5) >>> 0; let t = Math.imul(x ^ x >>> 15, 1 | x); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; });
+  try { return judgeNow(s, a, styleOf, iters); } finally { setRng(was); }
+}
+function judgeNow(s, a, styleOf, iters) {
   const L = legal(s), i = s.toAct;
   const out = L.canCheck && a.t === 'fold' ? { g: 'bad', why: '不用付錢就能繼續，別急著丟牌。', best: { t: 'check' }, loss: Math.round(effPot(s, i) * .2), w: 1 }
     : s.street ? post(s, a, i, L, styleOf, iters) : a.t !== 'raise' && L.toCall && (facingAllin(s, L) || L.toCall >= 1500) ? price(s, a, i, L, styleOf, iters) : pre(s, a, i, L);
