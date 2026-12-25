@@ -167,6 +167,7 @@ const stack = []; let cleanup = null, token = 0, cur = null, unlockTable = null,
 const passing = s => s.screen === 'tutorial' || s.screen === 'result' || (s.screen === 'play' && s.params.mode && s.params.mode !== 'free');
 async function go(screen, params = {}) {
   if (!SCREENS[screen]) screen = 'title';
+  if (newer && ['title', 'map'].includes(screen) && refreshTo(screen)) return;
   if (screen === 'map' && (params.start || (cur === 'tutorial' && !learned && save.stats.tutorial)) && !(save.match && !save.match.over)) {
     learned = true; try { const K = await load('./shell-kit.js'), n = K.nextStep(save); if (n.kind === 'match') return await K.enter(ctx, 'match', n.v); } catch (e) { console.error(e); }
   }
@@ -252,6 +253,16 @@ async function warm() {
     await Promise.all(Object.values(m).filter(u => !u.includes('/vendor/')).map(u => new URL(u, document.baseURI).href).filter(u => !performance.getEntriesByName(u).length).map(u => fetch(u, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => {})));
   } catch { /* 沒抓到就照舊用到再載 */ }
 }
+
+// ---------- 新版本 ----------
+// 加到主畫面或一直開著的分頁會停在舊版。回到前景時看一下線上的版本碼，不同就在回標題或地圖時順便換新，不打斷牌局
+const verOf = html => html.match(/<script type="importmap">([^]*?)<\/script>/)?.[1] || ''; let newer = '', looked = Date.now();
+async function lookNew() {
+  const now = document.querySelector('script[type=importmap]')?.textContent; if (!now || newer || document.hidden || Date.now() - looked < 180000) return; looked = Date.now();
+  try { const v = verOf(await (await fetch(`./?t=${Date.now()}`, { cache: 'no-store' })).text()); if (!v || v === now) return; const k = String(v.length) + v.slice(-40); let was = ''; try { was = sessionStorage.getItem('river-new'); } catch { /* 無痕 */ } if (was === k) return; newer = k; if (cur === 'title' && !layers.length && !ctx.cloud.joining) refreshTo('title'); } catch { /* 沒網路就下次再看 */ }
+}
+function refreshTo(screen) { if (ctx.cloud.joining) return false; try { sessionStorage.setItem('river-new', newer); store.saveSettings(settings); store.saveSave(save); } catch { return false; } location.replace(location.pathname + (screen === 'map' ? '?screen=map' : '')); return true; }
+document.addEventListener('visibilitychange', lookNew); setInterval(lookNew, 600000);
 
 // ---------- 啟動：先畫標題，其他模組等畫面閒下來才一個一個載入 ----------
 const bootParams = new URLSearchParams(location.search);

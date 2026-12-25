@@ -28,6 +28,7 @@ function boot() {
 // 3. 切走又馬上切回來時，suspend 可能比 resume 晚生效，要等它做完。
 // 4. 新的 AudioContext 時鐘從 0 開始，跟時間有關的紀錄全部跟著引擎換新。
 const IOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && typeof document !== 'undefined' && 'ontouchend' in document;
+let fails = 0, restAt = 0;                 // 連續重建都沒聲音（例如 LINE 內建瀏覽器）就越隔越久才再試，不要每點一下都卡一次
 let stale = false, away = false, sleeping = null, tries = 0, probe = 0, tell = null;
 const setStale = (v) => { if (stale === v) return; stale = v; const on = v && !!want && vol.music > 0; try { tell?.(on); } catch { /* 畫面的事不影響聲音 */ } };
 /** 需要玩家點一下才能恢復聲音時會呼叫 f(true)，恢復後 f(false) */
@@ -44,7 +45,7 @@ function wake() {
 // 點過之後看時鐘有沒有真的在走；沒有就標記，下一次點擊重建
 function check() {
   if (!ctx) return; const c = ctx, t = c.currentTime; clearTimeout(probe);
-  probe = setTimeout(quiet(() => { if (c === ctx && !paused && !hidden() && (c.state !== 'running' || c.currentTime === t)) setStale(true); }), 700);
+  probe = setTimeout(quiet(() => { if (c === ctx && !paused && !hidden() && (c.state !== 'running' || c.currentTime === t)) { fails++; if (fails < 3) setStale(true); else { setStale(false); stale = true; restAt = performance.now() + Math.min(120000, 8000 * 2 ** (fails - 3)); } } else if (c === ctx) fails = 0; }), 700);
 }
 function blip() { const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); }
 function rebuild() {
@@ -58,6 +59,7 @@ function rebuild() {
 function gesture(e) {
   if (!ctx || paused || hidden()) return;
   const soft = IOS && e?.type === 'pointerdown';                    // iPhone 按下的瞬間還不算解鎖手勢
+  if (performance.now() < restAt) return;
   if (stale || ctx.state === 'closed') { if (!soft) rebuild(); return; }
   if (ctx.state === 'running') { tries = 0; return; }
   unlockedAt = performance.now(); blip(); wake();
@@ -65,6 +67,7 @@ function gesture(e) {
 }
 function back() {
   if (!ctx || hidden()) return;
+  if (away) fails = restAt = 0;
   if (away && IOS) { away = false; setStale(true); }
   away = false; wake(); if (!stale) check();
 }
